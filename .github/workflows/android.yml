@@ -29,7 +29,7 @@ jobs:
       - name: Build APK
         uses: gradle/gradle-build-action@v3
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
           build-root-directory: project/BlitzWRMonitor
           arguments: assembleDebug
 
