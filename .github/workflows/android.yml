@@ -30,7 +30,7 @@ jobs:
         uses: gradle/gradle-build-action@v3
         with:
           gradle-version: '8.7'
-          build-root-directory: project
+          build-root-directory: project/BlitzWRMonitor
           arguments: assembleDebug
 
       - name: Upload APK
