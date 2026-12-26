@@ -37,7 +37,7 @@ class OverlayService : Service() {
                 .map { it.trim() }.filter { it.length in 3..24 }
             if (names.isEmpty()) return
             pendingNames.addAll(names)
-            content?.text = "Зчитано ${pendingNames.size} гравців…\\nЗбираю список гравців"
+            content?.text = "Зчитано ${pendingNames.size} гравців…\nЗбираю список гравців"
             handler.removeCallbacks(lookupRunnable)
             handler.postDelayed(lookupRunnable, 1200L)
         }
@@ -50,15 +50,15 @@ class OverlayService : Service() {
         if (key == lastLookupKey || lookupRunning) return
         lastLookupKey = key
         lookupRunning = true
-        content?.text = "Зчитано ${names.size} гравців\\nОтримую статистику EU…"
+        content?.text = "Зчитано ${names.size} гравців\nОтримую статистику EU…"
         WargamingApi.lookup(names) { players, error ->
             handler.post {
                 content?.text = buildString {
-                    append("ГРАВЕЦЬ                         WR\\n")
-                    append("──────────────────────────\\n")
-                    players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\\n') }
-                    append("\\nWargaming EU")
-                    if (error != null) append("\\nПомилка: ").append(error)
+                    append("ГРАВЕЦЬ                         WR\n")
+                    append("──────────────────────────\n")
+                    players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\n') }
+                    append("\nWargaming EU")
+                    if (error != null) append("\nПомилка: ").append(error)
                 }
                 lookupRunning = false
                 if (pendingNames.size > names.size) {
