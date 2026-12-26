@@ -32,6 +32,8 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         const val ACTION_OCR_RESULT = "com.blitzwr.monitor.OCR_RESULT"
         const val EXTRA_NAMES = "names"
+        const val ACTION_OCR_PAUSE = "com.blitzwr.monitor.OCR_PAUSE"
+        const val EXTRA_PAUSED = "paused"
         private const val CHANNEL_ID = "blitz_ocr"
 
         private val NICK_PATTERN =
@@ -50,6 +52,12 @@ class ScreenCaptureService : Service() {
     private val collectedNames = linkedSetOf<String>()
     private var processing = false
     private var lastFrameAt = 0L
+    @Volatile private var paused = false
+    private val pauseReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            paused = intent?.getBooleanExtra(EXTRA_PAUSED, false) ?: false
+        }
+    }
 
     private val recognizer by lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -63,6 +71,9 @@ class ScreenCaptureService : Service() {
         worker = HandlerThread("blitz-ocr").also { it.start() }
         handler = Handler(worker.looper)
         createNotificationChannel()
+        val pauseFilter = android.content.IntentFilter(ACTION_OCR_PAUSE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pauseReceiver, pauseFilter, RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(pauseReceiver, pauseFilter)
     }
 
     override fun onStartCommand(
@@ -163,7 +174,7 @@ private fun extractNicknames(result: Text): List<String> {
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (processing || now - lastFrameAt < 250L) {
+            if (paused || processing || now - lastFrameAt < 250L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
@@ -290,6 +301,7 @@ private fun extractNicknames(result: Text): List<String> {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(pauseReceiver) } catch (_: Exception) { }
         virtualDisplay?.release()
         reader?.close()
         projection?.stop()
