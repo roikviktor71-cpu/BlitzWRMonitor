@@ -263,11 +263,11 @@ class ScreenCaptureService : Service() {
                     return TeamCrop(scaled, side, layout)
                 }
                 val crops = listOf(
-                    // Loading screen: names are in two centered columns.
-                    // Screenshot-calibrated nickname-only columns for the Vineyards loading roster.
-                    // Excludes tank names, badges and the center vehicle icons.
-                    crop(0.145f, 0.290f, 0.265f, 0.720f, "L", "loading"),
-                    crop(0.720f, 0.290f, 0.890f, 0.720f, "R", "loading"),
+                    // Loading roster is pinned to the TOP corners on the captured in-battle frame.
+                    // Nickname-only strips calibrated from the user's 2340x1080 screenshot.
+                    // Left and right strips exclude tank labels and the center of the screen.
+                    crop(0.060f, 0.000f, 0.185f, 0.285f, "L", "loading"),
+                    crop(0.885f, 0.000f, 0.975f, 0.285f, "R", "loading"),
                     // Countdown screen: compact roster is pinned to the top left/right.
                     crop(0.060f, 0.000f, 0.185f, 0.295f, "L", "countdown"),
                     crop(0.905f, 0.000f, 0.985f, 0.295f, "R", "countdown")
