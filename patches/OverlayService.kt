@@ -84,13 +84,14 @@ class OverlayService : Service() {
         content?.text = latestStatus
         WargamingApi.lookup(names) { players, error ->
             handler.post {
-                content?.text = buildString {
+                latestStatus = buildString {
                     append("ГРАВЕЦЬ                         WR\n")
                     append("──────────────────────────\n")
                     players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\n') }
                     append("\nWargaming EU")
                     if (error != null) append("\nПомилка: ").append(error)
                 }
+                content?.text = latestStatus
                 lookupRunning = false
                 resultsDisplayed = true
                 latestStatus = content?.text?.toString() ?: "WR готовий"
