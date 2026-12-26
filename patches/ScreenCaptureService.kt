@@ -262,7 +262,7 @@ private fun extractNicknames(result: Text): List<String> {
                                 val elapsed = if (firstRosterHitAt == 0L) 0L
                                     else now - firstRosterHitAt
                                 val snapshot = (leftCollectedNames.take(7) + rightCollectedNames.take(7))
-                                if (!rosterCaptured && snapshot.size >= 6 &&
+                                if (!rosterCaptured && snapshot.isNotEmpty() &&
                                     (snapshot.size >= 14 || (firstRosterHitAt != 0L && elapsed >= 2500L))) {
                                     rosterCaptured = true
                                     val finalSnapshot = snapshot.distinctBy { it.lowercase() }.take(14)
