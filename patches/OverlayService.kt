@@ -36,17 +36,18 @@ class OverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ScreenCaptureService.ACTION_OCR_CAPTURE_STARTED ||
-                intent?.action == ScreenCaptureService.ACTION_OCR_STATUS) {
-                // Hide immediately when capture begins, not after OCR finishes.
+            if (intent?.action == ScreenCaptureService.ACTION_OCR_CAPTURE_STARTED) {
+                // Close the table once when a new capture session starts.
                 if (panelVisible) {
                     panel?.let { if (it.isAttachedToWindow) wm.removeView(it) }
                     panel = null
                     content = null
                     panelVisible = false
                 }
-                if (intent.action == ScreenCaptureService.ACTION_OCR_STATUS &&
-                    !resultsDisplayed && !lookupRunning) {
+                return
+            }
+            if (intent?.action == ScreenCaptureService.ACTION_OCR_STATUS) {
+                if (!resultsDisplayed && !lookupRunning) {
                     latestStatus = intent.getStringExtra(ScreenCaptureService.EXTRA_STATUS)
                         ?: latestStatus
                 }
