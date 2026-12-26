@@ -198,19 +198,8 @@ class ScreenCaptureService : Service() {
 
             processing = true
             lastFrameAt = now
-            // WoT Blitz is landscape. Never OCR a portrait launcher or unrelated app:
-            // this previously produced false nicknames such as Search/Spotify/ChatGPT.
-            if (image.width <= image.height) {
-                processing = false
-                if (now - lastDiagnosticAt >= 1500L) {
-                    lastDiagnosticAt = now
-                    sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
-                        .putExtra(EXTRA_STATUS, "Захоплення undefined×undefined: очікую горизонтальний екран WoT Blitz…"))
-                }
-                image.close()
-                return@setOnImageAvailableListener
-            }
-
+            // Use the dimensions of the actual MediaProjection frame. Android may
+            // report natural-orientation metrics while the captured frame is rotated.
             // Notify the overlay once, not on every captured frame. Repeated
             // broadcasts made the table close immediately whenever it was opened.
             if (!captureNoticeSent) {
@@ -220,26 +209,48 @@ class ScreenCaptureService : Service() {
 
             try {
                 val plane = image.planes[0]
+                val frameWidth = image.width
+                val frameHeight = image.height
                 val rowPadding =
-                    plane.rowStride - plane.pixelStride * width
+                    plane.rowStride - plane.pixelStride * frameWidth
 
-                val bitmap = Bitmap.createBitmap(
-                    width + rowPadding / plane.pixelStride,
-                    height,
+                val paddedBitmap = Bitmap.createBitmap(
+                    frameWidth + rowPadding / plane.pixelStride,
+                    frameHeight,
                     Bitmap.Config.ARGB_8888
                 )
+                paddedBitmap.copyPixelsFromBuffer(plane.buffer)
+                val croppedFrame = Bitmap.createBitmap(paddedBitmap, 0, 0, frameWidth, frameHeight)
+                paddedBitmap.recycle()
 
-                bitmap.copyPixelsFromBuffer(plane.buffer)
+                // Some Android builds deliver a portrait-sized projection buffer
+                // even while the game is landscape. Rotate that actual frame before
+                // applying normalized roster regions.
+                val bitmap = if (croppedFrame.width <= croppedFrame.height) {
+                    val matrix = android.graphics.Matrix().apply { postRotate(90f) }
+                    Bitmap.createBitmap(
+                        croppedFrame, 0, 0, croppedFrame.width, croppedFrame.height,
+                        matrix, true
+                    ).also { croppedFrame.recycle() }
+                } else croppedFrame
+
+                val captureWidth = bitmap.width
+                val captureHeight = bitmap.height
+                if (now - lastDiagnosticAt >= 1500L) {
+                    lastDiagnosticAt = now
+                    sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
+                        .putExtra(EXTRA_STATUS, "Кадр захоплено: " + captureWidth + "×" + captureHeight + ". Шукаю список команд…"))
+                }
 
                 // Two layouts are used by WoT Blitz:
                 // 1) loading roster centered vertically; 2) pre-battle countdown roster in the top corners.
                 // Coordinates are normalized to the captured frame, so resolution/density do not matter.
                 data class TeamCrop(val bitmap: Bitmap, val side: String, val layout: String)
                 fun crop(nx1: Float, ny1: Float, nx2: Float, ny2: Float, side: String, layout: String): TeamCrop {
-                    val x1 = (width * nx1).toInt().coerceIn(0, width - 1)
-                    val y1 = (height * ny1).toInt().coerceIn(0, height - 1)
-                    val x2 = (width * nx2).toInt().coerceIn(x1 + 1, width)
-                    val y2 = (height * ny2).toInt().coerceIn(y1 + 1, height)
+                    val x1 = (captureWidth * nx1).toInt().coerceIn(0, captureWidth - 1)
+                    val y1 = (captureHeight * ny1).toInt().coerceIn(0, captureHeight - 1)
+                    val x2 = (captureWidth * nx2).toInt().coerceIn(x1 + 1, captureWidth)
+                    val y2 = (captureHeight * ny2).toInt().coerceIn(y1 + 1, captureHeight)
                     val part = Bitmap.createBitmap(bitmap, x1, y1, x2 - x1, y2 - y1)
                     val scaled = Bitmap.createScaledBitmap(part, part.width * 3, part.height * 3, true)
                     part.recycle()
