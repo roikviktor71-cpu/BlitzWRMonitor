@@ -83,7 +83,10 @@ object WargamingApi {
                 }
 
                 if (idToName.isEmpty()) {
-                    callback(clean.map { PlayerResult(it, "—") }, null)
+                    callback(
+                        clean.map { PlayerResult(it, "—") },
+                        "EU не відповів вчасно або не знайшов акаунти"
+                    )
                     return@execute
                 }
 
