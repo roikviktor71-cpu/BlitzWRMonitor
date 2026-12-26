@@ -28,7 +28,7 @@ class OverlayService : Service() {
     private var resultsDisplayed = false
     private var latestStatus = "Список ще не отримано"
     private var bubbleX = 12
-    private var bubbleY = 180
+    private var bubbleY = 430
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val pendingNames = linkedSetOf<String>()
