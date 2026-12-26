@@ -22,6 +22,7 @@ jobs:
           find project -name build.gradle.kts
           cp patches/ScreenCaptureService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/ScreenCaptureService.kt
           cp patches/WargamingApi.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/WargamingApi.kt
+          cp patches/OverlayService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/OverlayService.kt
 
 
       - name: Package source for editing
