@@ -217,77 +217,100 @@ class ScreenCaptureService : Service() {
 
                 bitmap.copyPixelsFromBuffer(plane.buffer)
 
-                // Read only nickname columns. One OCR pass per team is much
-                // faster than 14 tiny passes; line bounding boxes map text to rows.
-                val rosterBottom = (height * 0.285f).toInt().coerceAtMost(height)
-                val leftStart = (width * 0.065f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.178f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.865f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.982f).toInt().coerceAtMost(width)
-                val leftCell = Bitmap.createBitmap(bitmap, leftStart, 0,
-                    (leftEnd - leftStart).coerceAtLeast(1), rosterBottom)
-                val rightCell = Bitmap.createBitmap(bitmap, rightStart, 0,
-                    (rightEnd - rightStart).coerceAtLeast(1), rosterBottom)
+                // Two layouts are used by WoT Blitz:
+                // 1) loading roster centered vertically; 2) pre-battle countdown roster in the top corners.
+                // Coordinates are normalized to the captured frame, so resolution/density do not matter.
+                data class TeamCrop(val bitmap: Bitmap, val side: String, val layout: String)
+                fun crop(nx1: Float, ny1: Float, nx2: Float, ny2: Float, side: String, layout: String): TeamCrop {
+                    val x1 = (width * nx1).toInt().coerceIn(0, width - 1)
+                    val y1 = (height * ny1).toInt().coerceIn(0, height - 1)
+                    val x2 = (width * nx2).toInt().coerceIn(x1 + 1, width)
+                    val y2 = (height * ny2).toInt().coerceIn(y1 + 1, height)
+                    val part = Bitmap.createBitmap(bitmap, x1, y1, x2 - x1, y2 - y1)
+                    val scaled = Bitmap.createScaledBitmap(part, part.width * 3, part.height * 3, true)
+                    part.recycle()
+                    return TeamCrop(scaled, side, layout)
+                }
+                val crops = listOf(
+                    // Loading screen: names are in two centered columns.
+                    crop(0.105f, 0.275f, 0.285f, 0.755f, "L", "loading"),
+                    crop(0.715f, 0.275f, 0.895f, 0.755f, "R", "loading"),
+                    // Countdown screen: compact roster is pinned to the top left/right.
+                    crop(0.025f, 0.000f, 0.315f, 0.295f, "L", "countdown"),
+                    crop(0.685f, 0.000f, 0.985f, 0.295f, "R", "countdown")
+                )
                 bitmap.recycle()
 
-                val leftScaled = Bitmap.createScaledBitmap(leftCell,
-                    leftCell.width * 3, leftCell.height * 3, true)
-                val rightScaled = Bitmap.createScaledBitmap(rightCell,
-                    rightCell.width * 3, rightCell.height * 3, true)
-                leftCell.recycle()
-                rightCell.recycle()
-
-                val leftTask = recognizer.process(InputImage.fromBitmap(leftScaled, 0))
-                val rightTask = recognizer.process(InputImage.fromBitmap(rightScaled, 0))
-                com.google.android.gms.tasks.Tasks.whenAllSuccess<Text>(
-                    listOf(leftTask, rightTask)
-                ).addOnSuccessListener { results ->
-                    val leftResult = results[0]
-                    val rightResult = results[1]
+                val tasks = crops.map { recognizer.process(InputImage.fromBitmap(it.bitmap, 0)) }
+                com.google.android.gms.tasks.Tasks.whenAllSuccess<Text>(tasks)
+                    .addOnSuccessListener { results ->
                     val rowDiagnostics = mutableListOf<String>()
+                    val layoutScores = mutableMapOf("loading" to 0, "countdown" to 0)
+                    val frameVotes = mutableMapOf(
+                        "loadingL" to Array(7) { mutableMapOf<String, Int>() },
+                        "loadingR" to Array(7) { mutableMapOf<String, Int>() },
+                        "countdownL" to Array(7) { mutableMapOf<String, Int>() },
+                        "countdownR" to Array(7) { mutableMapOf<String, Int>() }
+                    )
 
-                    fun addVotes(result: Text, side: String, votes: Array<MutableMap<String, Int>>) {
-                        val rowHeightPx = (rosterBottom * 3f) / 7f
+                    fun addCropVotes(result: Text, cropInfo: TeamCrop) {
+                        val rowHeight = (cropInfo.bitmap.height.toFloat() / 7f)
+                        val key = cropInfo.layout + cropInfo.side
+                        val votes = frameVotes.getValue(key)
                         for (line in result.textBlocks.flatMap { it.lines }) {
                             val box = line.boundingBox ?: continue
-                            val row = (box.centerY() / rowHeightPx).toInt().coerceIn(0, 6)
+                            val row = (box.centerY() / rowHeight).toInt().coerceIn(0, 6)
                             val raw = line.text.trim()
-                            val noClan = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(raw, "")
-                            val token = Regex("[A-Za-z0-9_.-]{3,24}")
+                            val noClan = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(raw, " ")
+                            val tokens = Regex("[A-Za-z0-9_.-]{3,24}")
                                 .findAll(noClan).map { it.value }
-                                .filter { it.any(Char::isLetter) }
-                                .maxByOrNull { it.length }
-                            if (token != null && token.uppercase() !in IGNORED) {
-                                val key = token.lowercase()
-                                votes[row][key] = (votes[row][key] ?: 0) + 1
-                                rowDiagnostics.add("$side${row + 1}: $raw")
-                            } else {
-                                rowDiagnostics.add("$side${row + 1}: $raw => відхилено")
+                                .filter { it.any(Char::isLetter) && it.uppercase() !in IGNORED }
+                                .toList()
+                            // On countdown HUD, left names precede tank labels; right names follow them.
+                            // On the loading screen the crop contains only the player-name column.
+                            val token = if (cropInfo.layout == "countdown" && cropInfo.side == "R")
+                                tokens.lastOrNull() else tokens.firstOrNull()
+                            if (token != null) {
+                                val normalized = token.lowercase()
+                                votes[row][normalized] = (votes[row][normalized] ?: 0) + 1
+                                layoutScores[cropInfo.layout] = layoutScores.getValue(cropInfo.layout) + 1
+                                rowDiagnostics.add("${cropInfo.layout}-${cropInfo.side}${row + 1}: $raw => $token")
+                            } else if (raw.isNotBlank()) {
+                                rowDiagnostics.add("${cropInfo.layout}-${cropInfo.side}${row + 1}: $raw => skip")
                             }
                         }
                     }
 
-                    addVotes(leftResult, "L", leftVotes)
-                    addVotes(rightResult, "R", rightVotes)
+                    results.forEachIndexed { index, result -> addCropVotes(result, crops[index]) }
+                    val selectedLayout = if (layoutScores.getValue("countdown") > layoutScores.getValue("loading"))
+                        "countdown" else "loading"
+                    val leftFrame = frameVotes.getValue(selectedLayout + "L")
+                    val rightFrame = frameVotes.getValue(selectedLayout + "R")
+
+                    fun mergeFrameVotes(source: Array<MutableMap<String, Int>>, target: Array<MutableMap<String, Int>>) {
+                        source.forEachIndexed { row, values ->
+                            values.forEach { (name, count) -> target[row][name] = (target[row][name] ?: 0) + count }
+                        }
+                    }
+                    mergeFrameVotes(leftFrame, leftVotes)
+                    mergeFrameVotes(rightFrame, rightVotes)
 
                     fun stable(votes: Array<MutableMap<String, Int>>): List<String> =
                         votes.mapNotNull { row ->
-                            row.entries.filter { it.value >= 2 }
-                                .maxByOrNull { it.value }?.key
+                            row.entries.filter { it.value >= 2 }.maxByOrNull { it.value }?.key
                         }
 
                     val leftNames = stable(leftVotes)
                     val rightNames = stable(rightVotes)
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (now - lastDiagnosticAt >= 500L) {
-                        lastDiagnosticAt = now
+                    val frameNow = android.os.SystemClock.elapsedRealtime()
+                    if (frameNow - lastDiagnosticAt >= 500L) {
+                        lastDiagnosticAt = frameNow
                         val status = buildString {
-                            append("OCR: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
-                            append("Зібрано: ${leftNames.size + rightNames.size}/14\n")
-                            append(rowDiagnostics.take(14).joinToString("\n"))
+                            append("OCR $selectedLayout: L ${leftNames.size}/7, R ${rightNames.size}/7\\n")
+                            append("Зібрано: ${leftNames.size + rightNames.size}/14\\n")
+                            append(rowDiagnostics.take(14).joinToString("\\n"))
                         }
-                        sendBroadcast(Intent(ACTION_OCR_STATUS)
-                            .setPackage(packageName)
+                        sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
                             .putExtra(EXTRA_STATUS, status))
                     }
 
@@ -295,23 +318,17 @@ class ScreenCaptureService : Service() {
                     leftCollectedNames.addAll(leftNames.take(7))
                     rightCollectedNames.clear()
                     rightCollectedNames.addAll(rightNames.take(7))
-
                     val total = leftCollectedNames.size + rightCollectedNames.size
-                    if (total >= 8 && firstRosterHitAt == 0L) firstRosterHitAt = now
-                    val elapsed = if (firstRosterHitAt == 0L) 0L else now - firstRosterHitAt
-
-                    // Start API as soon as a useful stable subset is ready;
-                    // don't wait for all 14 if the intro countdown is short.
-                    if (!rosterCaptured && total >= 8 &&
-                        (total >= 12 || elapsed >= 900L)) {
+                    if (total >= 8 && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
+                    val elapsed = if (firstRosterHitAt == 0L) 0L else frameNow - firstRosterHitAt
+                    if (!rosterCaptured && total >= 8 && (total >= 12 || elapsed >= 900L)) {
                         rosterCaptured = true
                         val snapshot = (leftCollectedNames.toList() + rightCollectedNames.toList())
                             .distinctBy { it.lowercase() }.take(14)
-                        sendBroadcast(Intent(ACTION_OCR_RESULT)
-                            .setPackage(packageName)
+                        sendBroadcast(Intent(ACTION_OCR_RESULT).setPackage(packageName)
                             .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
                     }
-                }.addOnFailureListener {
+                }                }.addOnFailureListener {
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - lastDiagnosticAt >= 500L) {
                         lastDiagnosticAt = now
@@ -320,8 +337,7 @@ class ScreenCaptureService : Service() {
                             .putExtra(EXTRA_STATUS, "Помилка OCR: не вдалося прочитати колонки"))
                     }
                 }.addOnCompleteListener {
-                    if (!leftScaled.isRecycled) leftScaled.recycle()
-                    if (!rightScaled.isRecycled) rightScaled.recycle()
+                    crops.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
                     processing = false
                 }
 
