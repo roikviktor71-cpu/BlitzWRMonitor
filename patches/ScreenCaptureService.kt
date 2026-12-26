@@ -176,7 +176,7 @@ private fun extractNicknames(result: Text): List<String> {
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (paused || rosterCaptured || processing || now - lastFrameAt < 250L) {
+            if (rosterCaptured || processing || now - lastFrameAt < 250L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
