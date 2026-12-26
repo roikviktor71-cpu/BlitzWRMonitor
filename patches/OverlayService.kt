@@ -26,6 +26,7 @@ class OverlayService : Service() {
     private var lastLookupAt = 0L
     private var lookupRunning = false
     private var resultsDisplayed = false
+    private var latestStatus = "Список ще не отримано"
     private var bubbleX = 12
     private var bubbleY = 180
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -38,8 +39,7 @@ class OverlayService : Service() {
             // Once the WR table is ready, ignore late OCR fragments from the
             // same battle. They used to overwrite the table with a loading
             // message and start another lookup, causing visible flicker.
-            if (resultsDisplayed) return
-            if (lookupRunning) return
+            if (resultsDisplayed || lookupRunning) return
 
             val incoming = intent
                 ?.getStringArrayListExtra(ScreenCaptureService.EXTRA_NAMES)
@@ -48,6 +48,7 @@ class OverlayService : Service() {
                 .filter { it.length in 3..24 }
 
             if (incoming.isEmpty()) return
+            latestStatus = "Зчитано ${incoming.size} нікнеймів…"
             for (name in incoming) {
                 if (pendingNames.size >= 14) break
                 pendingNames.add(name)
@@ -79,7 +80,8 @@ class OverlayService : Service() {
         lastLookupKey = key
         lastLookupAt = now
         lookupRunning = true
-        content?.text = "Зчитано ${names.size} гравців\nЗапитую акаунти EU…"
+        latestStatus = "Зчитано ${names.size} гравців\nЗапитую акаунти EU…"
+        content?.text = latestStatus
         WargamingApi.lookup(names) { players, error ->
             handler.post {
                 content?.text = buildString {
@@ -91,6 +93,7 @@ class OverlayService : Service() {
                 }
                 lookupRunning = false
                 resultsDisplayed = true
+                latestStatus = content?.text?.toString() ?: "WR готовий"
             }
         }
     }
@@ -180,7 +183,7 @@ class OverlayService : Service() {
             setPadding(0, dp(4), 0, dp(8))
         })
         content = TextView(this).apply {
-            text = "Очікую список гравців…\nВідкрий екран завантаження бою."
+            text = latestStatus
             textSize = 12f; setTextColor(0xFFF4F6FA.toInt())
             typeface = android.graphics.Typeface.MONOSPACE
             setPadding(0, dp(6), 0, dp(4))
