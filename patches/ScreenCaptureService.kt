@@ -144,7 +144,10 @@ private fun extractNicknames(result: Text): List<String> {
     for (line in result.textBlocks.flatMap { it.lines }) {
         // Ignore low-confidence OCR fragments instead of treating broken
         // pieces of tank labels as real player accounts.
-        if ((line.confidence ?: 0f) < 0.55f) continue
+        // ML Kit may return null confidence for a valid line. Only reject
+        // a line when confidence is explicitly present and genuinely low.
+        val confidence = line.confidence
+        if (confidence != null && confidence < 0.35f) continue
         var value = line.text.trim()
         value = clanPrefix.replace(value, "")
         value = clanSuffix.replace(value, "")
