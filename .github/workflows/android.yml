@@ -23,6 +23,7 @@ jobs:
           cp patches/ScreenCaptureService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/ScreenCaptureService.kt
           cp patches/WargamingApi.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/WargamingApi.kt
           cp patches/OverlayService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/OverlayService.kt
+          cp patches/MainActivity.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/MainActivity.kt
 
 
       - name: Package source for editing
