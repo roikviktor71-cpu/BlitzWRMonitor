@@ -47,3 +47,10 @@ jobs:
         with:
           name: BlitzWRMonitor-APK
           path: project/**/build/outputs/apk/debug/*.apk
+
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlitzWRMonitor-source
+          path: BlitzWRMonitor-source.zip
