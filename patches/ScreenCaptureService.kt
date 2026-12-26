@@ -32,6 +32,8 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         const val ACTION_OCR_RESULT = "com.blitzwr.monitor.OCR_RESULT"
         const val EXTRA_NAMES = "names"
+        const val ACTION_OCR_STATUS = "com.blitzwr.monitor.OCR_STATUS"
+        const val EXTRA_STATUS = "status"
         const val ACTION_OCR_PAUSE = "com.blitzwr.monitor.OCR_PAUSE"
         const val EXTRA_PAUSED = "paused"
         private const val CHANNEL_ID = "blitz_ocr"
@@ -53,6 +55,7 @@ class ScreenCaptureService : Service() {
     private val rightCollectedNames = linkedSetOf<String>()
     private var processing = false
     private var lastFrameAt = 0L
+    private var lastDiagnosticAt = 0L
     @Volatile private var rosterCaptured = false
     private var firstRosterHitAt = 0L
     @Volatile private var paused = false
@@ -205,10 +208,10 @@ private fun extractNicknames(result: Text): List<String> {
                 val cropHeight = (bottom - top).coerceAtLeast(1)
                 // Landscape Blitz roster: left nicknames are beside tank names;
                 // enemy nicknames are in the far-right column.
-                val leftStart = (width * 0.065f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.185f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.84f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.985f).toInt().coerceAtMost(width)
+                val leftStart = (width * 0.02f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.16f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.80f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.995f).toInt().coerceAtMost(width)
 
                 val leftSmall = Bitmap.createBitmap(bitmap, leftStart, top,
                     (leftEnd - leftStart).coerceAtLeast(1), cropHeight)
@@ -237,6 +240,13 @@ private fun extractNicknames(result: Text): List<String> {
                                 // roster is actually visible in both columns.
                                 val rosterVisible = leftNames.size >= 3 && rightNames.size >= 3
                                 val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - lastDiagnosticAt >= 1200L) {
+                                    lastDiagnosticAt = now
+                                    val status = "OCR: ліворуч ${leftNames.size}/7, праворуч ${rightNames.size}/7\nЗібрано: ${leftCollectedNames.size + rightCollectedNames.size}/14"
+                                    sendBroadcast(Intent(ACTION_OCR_STATUS)
+                                        .setPackage(packageName)
+                                        .putExtra(EXTRA_STATUS, status))
+                                }
                                 if (rosterVisible) {
                                     if (firstRosterHitAt == 0L) firstRosterHitAt = now
                                     leftNames.forEach { if (leftCollectedNames.size < 7) leftCollectedNames.add(it) }
