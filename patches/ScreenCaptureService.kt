@@ -61,6 +61,7 @@ class ScreenCaptureService : Service() {
     private var lastFrameAt = 0L
     private var lastDiagnosticAt = 0L
     @Volatile private var rosterCaptured = false
+    @Volatile private var captureNoticeSent = false
     private var firstRosterHitAt = 0L
     @Volatile private var paused = false
     private val pauseReceiver = object : android.content.BroadcastReceiver() {
@@ -183,9 +184,25 @@ class ScreenCaptureService : Service() {
 
             processing = true
             lastFrameAt = now
-            // Tell the overlay to get out of the roster area before the
-            // current frame is cropped; the next frames will be unobstructed.
-            sendBroadcast(Intent(ACTION_OCR_CAPTURE_STARTED).setPackage(packageName))
+            // WoT Blitz is landscape. Never OCR a portrait launcher or unrelated app:
+            // this previously produced false nicknames such as Search/Spotify/ChatGPT.
+            if (width <= height) {
+                processing = false
+                if (now - lastDiagnosticAt >= 1500L) {
+                    lastDiagnosticAt = now
+                    sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
+                        .putExtra(EXTRA_STATUS, "Ожидаю горизонтальный экран WoT Blitz…"))
+                }
+                image.close()
+                return@setOnImageAvailableListener
+            }
+
+            // Notify the overlay once, not on every captured frame. Repeated
+            // broadcasts made the table close immediately whenever it was opened.
+            if (!captureNoticeSent) {
+                captureNoticeSent = true
+                sendBroadcast(Intent(ACTION_OCR_CAPTURE_STARTED).setPackage(packageName))
+            }
 
             try {
                 val plane = image.planes[0]
