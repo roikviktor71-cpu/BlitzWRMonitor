@@ -36,6 +36,14 @@ class OverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ScreenCaptureService.ACTION_OCR_STATUS) {
+                if (!resultsDisplayed && !lookupRunning) {
+                    latestStatus = intent.getStringExtra(ScreenCaptureService.EXTRA_STATUS)
+                        ?: latestStatus
+                    content?.text = latestStatus
+                }
+                return
+            }
             // Once the WR table is ready, ignore late OCR fragments from the
             // same battle. They used to overwrite the table with a loading
             // message and start another lookup, causing visible flicker.
@@ -103,7 +111,9 @@ class OverlayService : Service() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         createBubble()
-        val filter = IntentFilter(ScreenCaptureService.ACTION_OCR_RESULT)
+        val filter = IntentFilter(ScreenCaptureService.ACTION_OCR_RESULT).apply {
+            addAction(ScreenCaptureService.ACTION_OCR_STATUS)
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
     }
