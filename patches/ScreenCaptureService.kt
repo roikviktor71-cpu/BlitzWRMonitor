@@ -142,6 +142,9 @@ private fun extractNicknames(result: Text): List<String> {
     val found = linkedSetOf<String>()
 
     for (line in result.textBlocks.flatMap { it.lines }) {
+        // Ignore low-confidence OCR fragments instead of treating broken
+        // pieces of tank labels as real player accounts.
+        if ((line.confidence ?: 0f) < 0.55f) continue
         var value = line.text.trim()
         value = clanPrefix.replace(value, "")
         value = clanSuffix.replace(value, "")
@@ -208,10 +211,12 @@ private fun extractNicknames(result: Text): List<String> {
                 val cropHeight = (bottom - top).coerceAtLeast(1)
                 // Landscape Blitz roster: left nicknames are beside tank names;
                 // enemy nicknames are in the far-right column.
-                val leftStart = (width * 0.065f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.18f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.80f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.97f).toInt().coerceAtMost(width)
+                // Focus on the actual player-name columns and exclude most
+                // tank labels, tier badges and edge decorations.
+                val leftStart = (width * 0.072f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.175f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.875f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.965f).toInt().coerceAtMost(width)
 
                 val leftSmall = Bitmap.createBitmap(bitmap, leftStart, top,
                     (leftEnd - leftStart).coerceAtLeast(1), cropHeight)
@@ -220,9 +225,9 @@ private fun extractNicknames(result: Text): List<String> {
                 bitmap.recycle()
 
                 val leftCrop = Bitmap.createScaledBitmap(leftSmall,
-                    leftSmall.width * 2, leftSmall.height * 2, true)
+                    leftSmall.width * 3, leftSmall.height * 3, true)
                 val rightCrop = Bitmap.createScaledBitmap(rightSmall,
-                    rightSmall.width * 2, rightSmall.height * 2, true)
+                    rightSmall.width * 3, rightSmall.height * 3, true)
                 leftSmall.recycle()
                 rightSmall.recycle()
 
