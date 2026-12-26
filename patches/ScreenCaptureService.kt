@@ -128,11 +128,14 @@ private fun extractNicknames(
             val bounds = block.boundingBox
                 ?: return@filter false
 
-            bounds.top >= 0 &&
-            bounds.top <= screenHeight * 0.30 &&
+            // Player names appear in two different layouts:
+            // a full-screen roster before battle, then two side columns
+            // during the battle intro. Scan nearly the whole screen.
+            bounds.top >= screenHeight * 0.04 &&
+            bounds.bottom <= screenHeight * 0.96 &&
             (
-                bounds.left <= screenWidth * 0.43 ||
-                bounds.right >= screenWidth * 0.57
+                bounds.left <= screenWidth * 0.49 ||
+                bounds.right >= screenWidth * 0.51
             )
         }
         .flatMap { it.lines }
@@ -178,7 +181,7 @@ private fun extractNicknames(
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (processing || now - lastFrameAt < 500L) {
+            if (processing || now - lastFrameAt < 250L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
