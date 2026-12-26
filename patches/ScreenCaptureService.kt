@@ -49,7 +49,8 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var lastText = ""
-    private val leftCollectedNames = linkedSetOf<String>()\n    private val rightCollectedNames = linkedSetOf<String>()
+    private val leftCollectedNames = linkedSetOf<String>()
+    private val rightCollectedNames = linkedSetOf<String>()
     private var processing = false
     private var lastFrameAt = 0L
     @Volatile private var rosterCaptured = false
