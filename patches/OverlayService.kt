@@ -39,7 +39,14 @@ class OverlayService : Service() {
             pendingNames.addAll(names)
             content?.text = "Зчитано ${pendingNames.size} гравців…\nЗбираю список гравців"
             handler.removeCallbacks(lookupRunnable)
-            handler.postDelayed(lookupRunnable, 1200L)
+            // Start as soon as the full 14-player roster is collected.
+            // If fewer names are visible, use a short quiet window so API
+            // lookup can begin while the battle intro is still on screen.
+            if (pendingNames.size >= 14) {
+                handler.post(lookupRunnable)
+            } else {
+                handler.postDelayed(lookupRunnable, 350L)
+            }
         }
     }
 
