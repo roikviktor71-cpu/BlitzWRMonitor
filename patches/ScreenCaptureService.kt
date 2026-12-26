@@ -108,22 +108,45 @@ class ScreenCaptureService : Service() {
     }
 
     
-private fun extractNicknames(text: String): List<String> {
+private fun extractNicknames(
+    result: Text,
+    screenWidth: Int,
+    screenHeight: Int
+): List<String> {
+
     val ignored = IGNORED + setOf(
         "PING", "FPS", "API", "OCR", "SEARCH",
         "INVALID", "ACCOUNT", "STATISTICS",
         "MONITOR", "BLITZWR", "BLITZWRMONITOR",
-        "EUROPE", "EU"
+        "EUROPE", "EU", "ATTACK", "READY"
     )
 
+    val rosterLines = result.textBlocks
+        .filter { block ->
+            val bounds = block.boundingBox
+                ?: return@filter false
+
+            bounds.top >= 0 &&
+            bounds.top <= screenHeight * 0.30 &&
+            (
+                bounds.left <= screenWidth * 0.43 ||
+                bounds.right >= screenWidth * 0.57
+            )
+        }
+        .flatMap { it.lines }
+        .joinToString(" ") { it.text }
+
     return Regex("[A-Za-z][A-Za-z0-9_.-]{2,23}")
-        .findAll(text)
+        .findAll(rosterLines)
         .map { it.value.trim('.', '_', '-') }
         .filter { it.length in 3..24 }
         .filter { NICK_PATTERN.matches(it) }
         .filter { it.uppercase() !in ignored }
         .filter { !it.uppercase().startsWith("BLITZWR") }
-        .filter { it.any(Char::isDigit) || it.any(Char::isLowerCase) }
+        .filter {
+            it.any(Char::isDigit) ||
+            it.any(Char::isLowerCase)
+        }
         .distinctBy { it.lowercase() }
         .take(14)
         .toList()
@@ -183,7 +206,7 @@ private fun extractNicknames(text: String): List<String> {
                     InputImage.fromBitmap(cropped, 0)
                 )
                     .addOnSuccessListener { result ->
-                        val names = extractNicknames(result.text)
+                        val names = extractNicknames(result.text, width, height)
                         val joined = names.joinToString("|")
 
                         if (joined.isNotEmpty() && joined != lastText) {
