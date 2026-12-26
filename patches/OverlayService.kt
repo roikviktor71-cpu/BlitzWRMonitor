@@ -36,17 +36,17 @@ class OverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ScreenCaptureService.ACTION_OCR_STATUS) {
-                // Never let our own floating panel cover the roster while
-                // MediaProjection is reading the game screen. Keep the latest
-                // diagnostic text and let the user reopen the panel with WR.
+            if (intent?.action == ScreenCaptureService.ACTION_OCR_CAPTURE_STARTED ||
+                intent?.action == ScreenCaptureService.ACTION_OCR_STATUS) {
+                // Hide immediately when capture begins, not after OCR finishes.
                 if (panelVisible) {
                     panel?.let { if (it.isAttachedToWindow) wm.removeView(it) }
                     panel = null
                     content = null
                     panelVisible = false
                 }
-                if (!resultsDisplayed && !lookupRunning) {
+                if (intent.action == ScreenCaptureService.ACTION_OCR_STATUS &&
+                    !resultsDisplayed && !lookupRunning) {
                     latestStatus = intent.getStringExtra(ScreenCaptureService.EXTRA_STATUS)
                         ?: latestStatus
                 }
@@ -132,6 +132,7 @@ class OverlayService : Service() {
         createBubble()
         val filter = IntentFilter(ScreenCaptureService.ACTION_OCR_RESULT).apply {
             addAction(ScreenCaptureService.ACTION_OCR_STATUS)
+            addAction(ScreenCaptureService.ACTION_OCR_CAPTURE_STARTED)
         }
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
