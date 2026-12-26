@@ -37,6 +37,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_OCR_PAUSE = "com.blitzwr.monitor.OCR_PAUSE"
         const val EXTRA_PAUSED = "paused"
         private const val CHANNEL_ID = "blitz_ocr"
+        const val ACTION_OCR_CAPTURE_STARTED = "com.blitzwr.monitor.OCR_CAPTURE_STARTED"
 
         private val NICK_PATTERN =
             Regex("^[A-Za-z0-9_.-]{3,24}$")
@@ -182,6 +183,9 @@ class ScreenCaptureService : Service() {
 
             processing = true
             lastFrameAt = now
+            // Tell the overlay to get out of the roster area before the
+            // current frame is cropped; the next frames will be unobstructed.
+            sendBroadcast(Intent(ACTION_OCR_CAPTURE_STARTED).setPackage(packageName))
 
             try {
                 val plane = image.planes[0]
