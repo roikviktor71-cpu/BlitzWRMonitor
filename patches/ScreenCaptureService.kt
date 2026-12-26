@@ -269,8 +269,8 @@ class ScreenCaptureService : Service() {
                     crop(0.145f, 0.290f, 0.265f, 0.720f, "L", "loading"),
                     crop(0.720f, 0.290f, 0.890f, 0.720f, "R", "loading"),
                     // Countdown screen: compact roster is pinned to the top left/right.
-                    crop(0.025f, 0.000f, 0.315f, 0.295f, "L", "countdown"),
-                    crop(0.685f, 0.000f, 0.985f, 0.295f, "R", "countdown")
+                    crop(0.060f, 0.000f, 0.185f, 0.295f, "L", "countdown"),
+                    crop(0.905f, 0.000f, 0.985f, 0.295f, "R", "countdown")
                 )
                 bitmap.recycle()
 
@@ -388,8 +388,10 @@ class ScreenCaptureService : Service() {
                         val status = buildString {
                             append("OCR $selectedLayout: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
                             append("Кадр: ${captureWidth}x${captureHeight}; loading=${layoutScores.getValue("loading")}, countdown=${layoutScores.getValue("countdown")}\n")
-                            append("RAW L: ").append(results[2].text.take(110).replace('\n', ' ')).append("\n")
-                            append("RAW R: ").append(results[3].text.take(110).replace('\n', ' ')).append("\n")
+                            val rawLeftIndex = if (selectedLayout == "loading") 0 else 2
+                            val rawRightIndex = if (selectedLayout == "loading") 1 else 3
+                            append("RAW L: ").append(results[rawLeftIndex].text.take(110).replace('\n', ' ')).append("\n")
+                            append("RAW R: ").append(results[rawRightIndex].text.take(110).replace('\n', ' ')).append("\n")
                             append("Зібрано: ${leftNames.size + rightNames.size}/14\n")
                             append(rowDiagnostics.take(10).joinToString("\n"))
                         }
