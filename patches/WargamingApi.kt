@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object WargamingApi {
     private const val APPLICATION_ID = "2c817d61e950c2e819e27e0c032e7fcb"
@@ -40,8 +41,8 @@ object WargamingApi {
             try {
                 val idToName = linkedMapOf<String, String>()
 
-                val lookups = clean.map { nickname ->
-                    lookupPool.submit<Pair<String, String>?> {
+                val tasks = clean.map { nickname ->
+                    java.util.concurrent.Callable<Pair<String, String>?> {
                         val query = Uri.Builder()
                             .appendQueryParameter("application_id", APPLICATION_ID)
                             .appendQueryParameter("search", nickname)
@@ -50,29 +51,35 @@ object WargamingApi {
                             .build().encodedQuery
 
                         val json = getJson(BASE + "account/list/?$query")
-                        check(json.optString("status") == "ok") {
-                            apiError(json)
+                        if (json.optString("status") != "ok") {
+                            throw IllegalStateException(apiError(json))
                         }
 
-                        val data = json.optJSONArray("data") ?: return@submit null
-                        var match: Pair<String, String>? = null
-
+                        val data = json.optJSONArray("data") ?: return@Callable null
                         for (i in 0 until data.length()) {
                             val item = data.optJSONObject(i) ?: continue
                             val id = item.optLong("account_id", 0L)
                             val actualName = item.optString("nickname", "")
                             if (id > 0 && actualName.equals(nickname, ignoreCase = true)) {
-                                match = id.toString() to actualName
-                                break
+                                return@Callable id.toString() to actualName
                             }
                         }
-                        match
+                        null
                     }
                 }
 
+                // Bound the entire account-name resolution phase, not each
+                // Future separately. A slow API must never leave the overlay
+                // stuck in its loading state indefinitely.
+                val lookups = lookupPool.invokeAll(tasks, 8, TimeUnit.SECONDS)
                 for (lookup in lookups) {
-                    val match = lookup.get() ?: continue
-                    idToName[match.first] = match.second
+                    if (lookup.isCancelled) continue
+                    try {
+                        val match = lookup.get()
+                        if (match != null) idToName[match.first] = match.second
+                    } catch (_: Exception) {
+                        // Keep other players even if one nickname lookup fails.
+                    }
                 }
 
                 if (idToName.isEmpty()) {
@@ -148,8 +155,8 @@ object WargamingApi {
             URL(address).openConnection() as HttpURLConnection
 
         connection.requestMethod = "GET"
-        connection.connectTimeout = 10000
-        connection.readTimeout = 12000
+        connection.connectTimeout = 4000
+        connection.readTimeout = 5000
         connection.setRequestProperty("Accept", "application/json")
 
         return try {
