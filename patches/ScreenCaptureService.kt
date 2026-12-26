@@ -52,6 +52,7 @@ class ScreenCaptureService : Service() {
     private val collectedNames = linkedSetOf<String>()
     private var processing = false
     private var lastFrameAt = 0L
+    @Volatile private var rosterCaptured = false
     @Volatile private var paused = false
     private val pauseReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -174,7 +175,7 @@ private fun extractNicknames(result: Text): List<String> {
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (paused || processing || now - lastFrameAt < 250L) {
+            if (paused || rosterCaptured || processing || now - lastFrameAt < 250L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
@@ -226,16 +227,21 @@ private fun extractNicknames(result: Text): List<String> {
                                     extractNicknames(rightResult))
                                     .distinctBy { it.lowercase() }
                                     .take(14)
-                                val before = collectedNames.size
-                                detected.forEach { collectedNames.add(it) }
-                                val names = collectedNames.toList().take(14)
-                                val joined = names.joinToString("|")
-                                if (names.isNotEmpty() &&
-                                    (joined != lastText || collectedNames.size > before)) {
-                                    lastText = joined
+                                // Build one roster snapshot from the short battle-intro
+                                // window. Once 14 distinct names are collected, freeze it:
+                                // later gameplay frames and our own overlay must not alter it.
+                                detected.forEach { candidate ->
+                                    if (collectedNames.size < 14) {
+                                        collectedNames.add(candidate)
+                                    }
+                                }
+                                if (collectedNames.size >= 14 && !rosterCaptured) {
+                                    rosterCaptured = true
+                                    val snapshot = collectedNames.toList().take(14)
+                                    lastText = snapshot.joinToString("|")
                                     sendBroadcast(Intent(ACTION_OCR_RESULT)
                                         .setPackage(packageName)
-                                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(names)))
+                                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
                                 }
                             }
                             .addOnCompleteListener {
