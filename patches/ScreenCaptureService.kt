@@ -224,22 +224,30 @@ private fun extractNicknames(result: Text): List<String> {
                     .addOnSuccessListener { leftResult ->
                         recognizer.process(InputImage.fromBitmap(rightCrop, 0))
                             .addOnSuccessListener { rightResult ->
-                                val detected = (extractNicknames(leftResult) +
-                                    extractNicknames(rightResult))
+                                val leftNames = extractNicknames(leftResult)
                                     .distinctBy { it.lowercase() }
-                                    .take(14)
-                                // Collect only during the short roster-intro window.
-                                // Do not require exactly 14 OCR matches: that condition
-                                // caused the app to wait forever when OCR missed a row.
-                                if (detected.isNotEmpty() && firstRosterHitAt == 0L) {
-                                    firstRosterHitAt = android.os.SystemClock.elapsedRealtime()
+                                val rightNames = extractNicknames(rightResult)
+                                    .distinctBy { it.lowercase() }
+
+                                // Queue time can be minutes. Start the 2.5-second
+                                // collection window ONLY when the centered battle
+                                // roster is actually visible in both columns.
+                                val rosterVisible = leftNames.size >= 3 && rightNames.size >= 3
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (rosterVisible) {
+                                    if (firstRosterHitAt == 0L) firstRosterHitAt = now
+                                    (leftNames + rightNames).forEach { candidate ->
+                                        if (collectedNames.size < 14) collectedNames.add(candidate)
+                                    }
+                                } else if (!rosterCaptured) {
+                                    // Ignore isolated HUD/player labels while matchmaking.
+                                    firstRosterHitAt = 0L
+                                    collectedNames.clear()
                                 }
-                                detected.forEach { candidate ->
-                                    if (collectedNames.size < 14) collectedNames.add(candidate)
-                                }
+
                                 val elapsed = if (firstRosterHitAt == 0L) 0L
-                                    else android.os.SystemClock.elapsedRealtime() - firstRosterHitAt
-                                if (!rosterCaptured && collectedNames.isNotEmpty() &&
+                                    else now - firstRosterHitAt
+                                if (!rosterCaptured && rosterVisible && collectedNames.isNotEmpty() &&
                                     (collectedNames.size >= 14 || elapsed >= 2500L)) {
                                     rosterCaptured = true
                                     val snapshot = collectedNames.toList().take(14)
