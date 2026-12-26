@@ -71,7 +71,9 @@ class OverlayService : Service() {
         if (lookupRunning || resultsDisplayed) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (key == lastLookupKey && now - lastLookupAt < 15000L) {
-            content?.text = "Зчитано ${names.size} гравців\nОчікую відповідь EU або повторну спробу…"
+            // Duplicate OCR delivery for the same roster: do nothing.
+            // Never replace a loading state or a completed WR table with a
+            // misleading "waiting" message.
             return
         }
         lastLookupKey = key
