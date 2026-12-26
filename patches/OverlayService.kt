@@ -164,10 +164,7 @@ class OverlayService : Service() {
                 .putExtra(ScreenCaptureService.EXTRA_PAUSED, false))
             return
         }
-        // Do not let MediaProjection OCR the text inside our own WR panel.
-        sendBroadcast(Intent(ScreenCaptureService.ACTION_OCR_PAUSE)
-            .setPackage(packageName)
-            .putExtra(ScreenCaptureService.EXTRA_PAUSED, true))
+        // Keep the panel below the roster so it never covers player names.
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -200,12 +197,12 @@ class OverlayService : Service() {
             setPadding(0, dp(6), 0, dp(4))
         }
         val scroll = ScrollView(this).apply { addView(content) }
-        box.addView(scroll, LinearLayout.LayoutParams(dp(270), dp(260)))
+        box.addView(scroll, LinearLayout.LayoutParams(dp(270), dp(105)))
         val p = WindowManager.LayoutParams(
             dp(294), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.END; x = bubbleX; y = bubbleY + dp(58) }
+        ).apply { gravity = Gravity.BOTTOM or Gravity.END; x = dp(8); y = dp(70) }
         wm.addView(box, p)
         panel = box; panelVisible = true
     }
@@ -213,9 +210,6 @@ class OverlayService : Service() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
-        sendBroadcast(Intent(ScreenCaptureService.ACTION_OCR_PAUSE)
-            .setPackage(packageName)
-            .putExtra(ScreenCaptureService.EXTRA_PAUSED, false))
         try { unregisterReceiver(receiver) } catch (_: Exception) { }
         panel?.let { if (it.isAttachedToWindow) wm.removeView(it) }
         bubble?.let { if (it.isAttachedToWindow) wm.removeView(it) }
