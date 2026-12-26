@@ -228,15 +228,29 @@ class ScreenCaptureService : Service() {
                     .addOnSuccessListener { results ->
                         val leftNames = linkedSetOf<String>()
                         val rightNames = linkedSetOf<String>()
+                        val rowDiagnostics = mutableListOf<String>()
                         results.forEachIndexed { index, textResult ->
-                            val nick = extractNickname(textResult) ?: return@forEachIndexed
-                            if (index % 2 == 0) leftNames.add(nick) else rightNames.add(nick)
+                            val side = if (index % 2 == 0) "L" else "R"
+                            val row = index / 2 + 1
+                            val raw = textResult.text.replace(Regex("\\s+"), " ").trim()
+                                .take(48).ifBlank { "<пусто>" }
+                            val nick = extractNickname(textResult)
+                            if (nick != null) {
+                                if (index % 2 == 0) leftNames.add(nick) else rightNames.add(nick)
+                                rowDiagnostics.add("$side$row: $raw => $nick")
+                            } else {
+                                rowDiagnostics.add("$side$row: $raw => ВІДХИЛЕНО")
+                            }
                         }
 
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastDiagnosticAt >= 1200L) {
                             lastDiagnosticAt = now
-                            val status = "OCR: ліворуч ${leftNames.size}/7, праворуч ${rightNames.size}/7\nЗібрано: ${leftCollectedNames.size + rightCollectedNames.size}/14"
+                            val status = buildString {
+                                append("OCR: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
+                                append("Зібрано: ${leftCollectedNames.size + rightCollectedNames.size}/14\n")
+                                append(rowDiagnostics.joinToString("\\n"))
+                            }
                             sendBroadcast(Intent(ACTION_OCR_STATUS)
                                 .setPackage(packageName)
                                 .putExtra(EXTRA_STATUS, status))
