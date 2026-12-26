@@ -23,6 +23,7 @@ class OverlayService : Service() {
     private var content: TextView? = null
     private var panelVisible = false
     private var lastLookupKey = ""
+    private var lastLookupAt = 0L
     private var lookupRunning = false
     private var bubbleX = 12
     private var bubbleY = 180
@@ -58,11 +59,13 @@ class OverlayService : Service() {
             content?.text = "Зчитано ${names.size} гравців\nЗапит до EU уже виконується…"
             return
         }
-        if (key == lastLookupKey) {
-            content?.text = "Зчитано ${names.size} гравців\nЦей список уже перевірявся. Очікую новий список…"
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (key == lastLookupKey && now - lastLookupAt < 15000L) {
+            content?.text = "Зчитано ${names.size} гравців\nОчікую відповідь EU або повторну спробу…"
             return
         }
         lastLookupKey = key
+        lastLookupAt = now
         lookupRunning = true
         content?.text = "Зчитано ${names.size} гравців\nЗапитую акаунти EU…"
         WargamingApi.lookup(names) { players, error ->
