@@ -28,26 +28,42 @@ class OverlayService : Service() {
     private var bubbleY = 180
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    private val pendingNames = linkedSetOf<String>()
+    private val lookupRunnable = Runnable { startLookup() }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val names = intent?.getStringArrayListExtra(ScreenCaptureService.EXTRA_NAMES).orEmpty()
-                .map { it.trim() }.filter { it.length in 3..24 }.distinct().take(14)
+                .map { it.trim() }.filter { it.length in 3..24 }
             if (names.isEmpty()) return
-            val key = names.joinToString("|")
-            if (key == lastLookupKey || lookupRunning) return
-            lastLookupKey = key
-            lookupRunning = true
-            content?.text = "Зчитано ${names.size} гравців\nОтримую статистику EU…"
-            WargamingApi.lookup(names) { players, error ->
-                handler.post {
-                    content?.text = buildString {
-                        append("ГРАВЕЦЬ                         WR\n")
-                        append("──────────────────────────\n")
-                        players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\n') }
-                        append("\nWargaming EU")
-                        if (error != null) append("\nПомилка: ").append(error)
-                    }
-                    lookupRunning = false
+            pendingNames.addAll(names)
+            content?.text = "Зчитано ${pendingNames.size} гравців…\\nЗбираю список гравців"
+            handler.removeCallbacks(lookupRunnable)
+            handler.postDelayed(lookupRunnable, 1200L)
+        }
+    }
+
+    private fun startLookup() {
+        val names = pendingNames.toList().take(14)
+        if (names.isEmpty()) return
+        val key = names.joinToString("|")
+        if (key == lastLookupKey || lookupRunning) return
+        lastLookupKey = key
+        lookupRunning = true
+        content?.text = "Зчитано ${names.size} гравців\\nОтримую статистику EU…"
+        WargamingApi.lookup(names) { players, error ->
+            handler.post {
+                content?.text = buildString {
+                    append("ГРАВЕЦЬ                         WR\\n")
+                    append("──────────────────────────\\n")
+                    players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\\n') }
+                    append("\\nWargaming EU")
+                    if (error != null) append("\\nПомилка: ").append(error)
+                }
+                lookupRunning = false
+                if (pendingNames.size > names.size) {
+                    handler.removeCallbacks(lookupRunnable)
+                    handler.post(lookupRunnable)
                 }
             }
         }
