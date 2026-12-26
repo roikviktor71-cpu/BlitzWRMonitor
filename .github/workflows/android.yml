@@ -23,6 +23,12 @@ jobs:
           cp patches/ScreenCaptureService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/ScreenCaptureService.kt
           cp patches/WargamingApi.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/WargamingApi.kt
 
+
+      - name: Package source for editing
+        run: |
+          cd project
+          zip -qr ../BlitzWRMonitor-source.zip BlitzWRMonitor/app/src/main/java
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
