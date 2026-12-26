@@ -36,6 +36,17 @@ class OverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ScreenCaptureService.ACTION_OCR_NEW_ROSTER) {
+                handler.removeCallbacks(lookupRunnable)
+                pendingNames.clear()
+                lookupRunning = false
+                resultsDisplayed = false
+                lastLookupKey = ""
+                lastLookupAt = 0L
+                latestStatus = "Новий бій: зчитую склад команд…"
+                content?.text = latestStatus
+                return
+            }
             if (intent?.action == ScreenCaptureService.ACTION_OCR_CAPTURE_STARTED) {
                 // Close the table once when a new capture session starts.
                 if (panelVisible) {
@@ -134,6 +145,7 @@ class OverlayService : Service() {
         val filter = IntentFilter(ScreenCaptureService.ACTION_OCR_RESULT).apply {
             addAction(ScreenCaptureService.ACTION_OCR_STATUS)
             addAction(ScreenCaptureService.ACTION_OCR_CAPTURE_STARTED)
+            addAction(ScreenCaptureService.ACTION_OCR_NEW_ROSTER)
         }
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(receiver, filter)
