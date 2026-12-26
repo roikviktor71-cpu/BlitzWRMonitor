@@ -54,10 +54,17 @@ class OverlayService : Service() {
         val names = pendingNames.toList().take(14)
         if (names.isEmpty()) return
         val key = names.joinToString("|")
-        if (key == lastLookupKey || lookupRunning) return
+        if (lookupRunning) {
+            content?.text = "Зчитано ${names.size} гравців\nЗапит до EU уже виконується…"
+            return
+        }
+        if (key == lastLookupKey) {
+            content?.text = "Зчитано ${names.size} гравців\nЦей список уже перевірявся. Очікую новий список…"
+            return
+        }
         lastLookupKey = key
         lookupRunning = true
-        content?.text = "Зчитано ${names.size} гравців\nОтримую статистику EU…"
+        content?.text = "Зчитано ${names.size} гравців\nЗапитую акаунти EU…"
         WargamingApi.lookup(names) { players, error ->
             handler.post {
                 content?.text = buildString {
