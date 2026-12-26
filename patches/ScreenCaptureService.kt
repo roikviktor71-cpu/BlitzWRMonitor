@@ -328,7 +328,7 @@ class ScreenCaptureService : Service() {
                         sendBroadcast(Intent(ACTION_OCR_RESULT).setPackage(packageName)
                             .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
                     }
-                }                }.addOnFailureListener {
+                }.addOnFailureListener {
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - lastDiagnosticAt >= 500L) {
                         lastDiagnosticAt = now
