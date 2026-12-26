@@ -161,8 +161,20 @@ class ScreenCaptureService : Service() {
         (getSystemService(WINDOW_SERVICE) as WindowManager)
             .defaultDisplay.getRealMetrics(metrics)
 
-        val width = metrics.widthPixels
-        val height = metrics.heightPixels
+        // MediaProjection must use the currently rotated display dimensions.
+        // On some Android devices getRealMetrics() still reports the natural
+        // portrait dimensions while the game is already in landscape.
+        val display = (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay
+        @Suppress("DEPRECATION")
+        val rotation = display.rotation
+        var width = metrics.widthPixels
+        var height = metrics.heightPixels
+        if ((rotation == android.view.Surface.ROTATION_90 ||
+             rotation == android.view.Surface.ROTATION_270) && width < height) {
+            val swap = width
+            width = height
+            height = swap
+        }
 
         reader = ImageReader.newInstance(
             width,
@@ -186,12 +198,12 @@ class ScreenCaptureService : Service() {
             lastFrameAt = now
             // WoT Blitz is landscape. Never OCR a portrait launcher or unrelated app:
             // this previously produced false nicknames such as Search/Spotify/ChatGPT.
-            if (width <= height) {
+            if (image.width <= image.height) {
                 processing = false
                 if (now - lastDiagnosticAt >= 1500L) {
                     lastDiagnosticAt = now
                     sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
-                        .putExtra(EXTRA_STATUS, "Ожидаю горизонтальный экран WoT Blitz…"))
+                        .putExtra(EXTRA_STATUS, "Захоплення undefined×undefined: очікую горизонтальний екран WoT Blitz…"))
                 }
                 image.close()
                 return@setOnImageAvailableListener
