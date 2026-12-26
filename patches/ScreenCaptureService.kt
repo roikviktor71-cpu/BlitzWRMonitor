@@ -387,8 +387,11 @@ class ScreenCaptureService : Service() {
                         lastDiagnosticAt = frameNow
                         val status = buildString {
                             append("OCR $selectedLayout: L ${leftNames.size}/7, R ${rightNames.size}/7\\n")
+                            append("Кадр: ${captureWidth}x${captureHeight}; loading=${layoutScores.getValue("loading")}, countdown=${layoutScores.getValue("countdown")}\\n")
+                            append("RAW L: ").append(results[2].text.take(110).replace('\\n', ' ')).append("\\n")
+                            append("RAW R: ").append(results[3].text.take(110).replace('\\n', ' ')).append("\\n")
                             append("Зібрано: ${leftNames.size + rightNames.size}/14\\n")
-                            append(rowDiagnostics.take(14).joinToString("\\n"))
+                            append(rowDiagnostics.take(10).joinToString("\\n"))
                         }
                         sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
                             .putExtra(EXTRA_STATUS, status))
