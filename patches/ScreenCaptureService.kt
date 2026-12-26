@@ -38,6 +38,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_PAUSED = "paused"
         private const val CHANNEL_ID = "blitz_ocr"
         const val ACTION_OCR_CAPTURE_STARTED = "com.blitzwr.monitor.OCR_CAPTURE_STARTED"
+        const val ACTION_OCR_NEW_ROSTER = "com.blitzwr.monitor.OCR_NEW_ROSTER"
 
         private val NICK_PATTERN =
             Regex("^[A-Za-z0-9_.-]{3,24}$")
@@ -189,7 +190,7 @@ class ScreenCaptureService : Service() {
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (rosterCaptured || processing || now - lastFrameAt < 100L) {
+            if (processing || now - lastFrameAt < 350L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
@@ -299,13 +300,30 @@ class ScreenCaptureService : Service() {
                     val leftFrame = frameVotes.getValue(selectedLayout + "L")
                     val rightFrame = frameVotes.getValue(selectedLayout + "R")
 
+                    // A fresh 8+ row roster after a completed battle means a new match.
+                    // Keep the projection alive between battles instead of permanently
+                    // disabling OCR after the first result.
+                    val visibleRosterRows = leftFrame.count { it.isNotEmpty() } +
+                        rightFrame.count { it.isNotEmpty() }
+                    if (rosterCaptured && visibleRosterRows >= 8) {
+                        rosterCaptured = false
+                        firstRosterHitAt = 0L
+                        leftVotes.forEach { it.clear() }
+                        rightVotes.forEach { it.clear() }
+                        leftCollectedNames.clear()
+                        rightCollectedNames.clear()
+                        sendBroadcast(Intent(ACTION_OCR_NEW_ROSTER).setPackage(packageName))
+                    }
+
                     fun mergeFrameVotes(source: Array<MutableMap<String, Int>>, target: Array<MutableMap<String, Int>>) {
                         source.forEachIndexed { row, values ->
                             values.forEach { (name, count) -> target[row][name] = (target[row][name] ?: 0) + count }
                         }
                     }
-                    mergeFrameVotes(leftFrame, leftVotes)
-                    mergeFrameVotes(rightFrame, rightVotes)
+                    if (!rosterCaptured) {
+                        mergeFrameVotes(leftFrame, leftVotes)
+                        mergeFrameVotes(rightFrame, rightVotes)
+                    }
 
                     fun stable(votes: Array<MutableMap<String, Int>>): List<String> =
                         votes.mapNotNull { row ->
