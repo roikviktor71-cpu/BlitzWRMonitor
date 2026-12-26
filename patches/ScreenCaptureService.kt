@@ -110,53 +110,35 @@ class ScreenCaptureService : Service() {
     }
 
     
-private fun extractNicknames(
-    result: Text,
-    screenWidth: Int,
-    screenHeight: Int
-): List<String> {
-
+private fun extractNicknames(result: Text): List<String> {
     val ignored = IGNORED + setOf(
-        "PING", "FPS", "API", "OCR", "SEARCH",
-        "INVALID", "ACCOUNT", "STATISTICS",
-        "MONITOR", "BLITZWR", "BLITZWRMONITOR",
-        "EUROPE", "EU", "ATTACK", "READY"
+        "PING", "FPS", "API", "OCR", "SEARCH", "INVALID",
+        "ACCOUNT", "STATISTICS", "MONITOR", "BLITZWR",
+        "EUROPE", "EU", "ATTACK", "READY", "PLAYER"
     )
 
-    val rosterLines = result.textBlocks
-        .filter { block ->
-            val bounds = block.boundingBox
-                ?: return@filter false
+    // Game roster lines may show a clan tag before or after the nickname.
+    // Keep only the account nickname; the clan tag is not part of the API name.
+    val tagged = Regex("\\[([A-Za-z0-9_-]{2,10})\\]\\s*([A-Za-z0-9_.-]{3,24})")
+    val plain = Regex("([A-Za-z0-9_.-]{3,24})(?:\\s*\\[[A-Za-z0-9_-]{2,10}\\])?")
+    val found = linkedSetOf<String>()
 
-            // Player names appear in two different layouts:
-            // a full-screen roster before battle, then two side columns
-            // during the battle intro. Scan nearly the whole screen.
-            bounds.top >= screenHeight * 0.04 &&
-            bounds.bottom <= screenHeight * 0.96 &&
-            (
-                bounds.left <= screenWidth * 0.49 ||
-                bounds.right >= screenWidth * 0.51
-            )
+    for (line in result.textBlocks.flatMap { it.lines }) {
+        val value = line.text.trim()
+        val taggedMatch = tagged.find(value)
+        val candidate = taggedMatch?.groupValues?.get(2)
+            ?: plain.find(value)?.groupValues?.get(1)
+            ?: continue
+        val nick = candidate.trim('.', '_', '-')
+        if (nick.length !in 3..24) continue
+        if (!nick.matches(NICK_PATTERN)) continue
+        if (nick.uppercase() in ignored) continue
+        if (nick.any(Char::isDigit) || nick.any(Char::isLowerCase)) {
+            found.add(nick)
         }
-        .flatMap { it.lines }
-        .joinToString(" ") { it.text }
-
-    return Regex("[A-Za-z][A-Za-z0-9_.-]{2,23}")
-        .findAll(rosterLines)
-        .map { it.value.trim('.', '_', '-') }
-        .filter { it.length in 3..24 }
-        .filter { NICK_PATTERN.matches(it) }
-        .filter { it.uppercase() !in ignored }
-        .filter { !it.uppercase().startsWith("BLITZWR") }
-        .filter {
-            it.any(Char::isDigit) ||
-            it.any(Char::isLowerCase)
-        }
-        .distinctBy { it.lowercase() }
-        .take(14)
-        .toList()
+    }
+    return found.take(14)
 }
-
 
     private fun startCapture() {
         val metrics = DisplayMetrics()
@@ -202,36 +184,58 @@ private fun extractNicknames(
 
                 bitmap.copyPixelsFromBuffer(plane.buffer)
 
-                val cropped = Bitmap.createBitmap(
-                    bitmap, 0, 0, width, height
-                )
+                // The roster has two narrow name columns. Crop those columns
+                // and enlarge them before OCR instead of recognizing the whole HUD.
+                val top = (height * 0.25f).toInt().coerceAtLeast(0)
+                val bottom = (height * 0.78f).toInt().coerceAtMost(height)
+                val cropHeight = (bottom - top).coerceAtLeast(1)
+                val leftStart = (width * 0.11f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.34f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.73f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.94f).toInt().coerceAtMost(width)
+
+                val leftSmall = Bitmap.createBitmap(bitmap, leftStart, top,
+                    (leftEnd - leftStart).coerceAtLeast(1), cropHeight)
+                val rightSmall = Bitmap.createBitmap(bitmap, rightStart, top,
+                    (rightEnd - rightStart).coerceAtLeast(1), cropHeight)
                 bitmap.recycle()
 
-                recognizer.process(
-                    InputImage.fromBitmap(cropped, 0)
-                )
-                    .addOnSuccessListener { result ->
-                        val detected = extractNicknames(result, width, height)
-                        val before = collectedNames.size
-                        detected.forEach { collectedNames.add(it) }
+                val leftCrop = Bitmap.createScaledBitmap(leftSmall,
+                    leftSmall.width * 2, leftSmall.height * 2, true)
+                val rightCrop = Bitmap.createScaledBitmap(rightSmall,
+                    rightSmall.width * 2, rightSmall.height * 2, true)
+                leftSmall.recycle()
+                rightSmall.recycle()
 
-                        // Keep names found in earlier frames: the in-game roster
-                        // is visible only briefly and OCR may see different rows
-                        // on consecutive frames.
-                        val names = collectedNames.toList().take(14)
-                        val joined = names.joinToString("|")
-
-                        if (names.isNotEmpty() && (joined != lastText || collectedNames.size > before)) {
-                            lastText = joined
-                            sendBroadcast(
-                                Intent(ACTION_OCR_RESULT)
-                                    .setPackage(packageName)
-                                    .putStringArrayListExtra(EXTRA_NAMES, ArrayList(names))
-                            )
-                        }
+                recognizer.process(InputImage.fromBitmap(leftCrop, 0))
+                    .addOnSuccessListener { leftResult ->
+                        recognizer.process(InputImage.fromBitmap(rightCrop, 0))
+                            .addOnSuccessListener { rightResult ->
+                                val detected = (extractNicknames(leftResult) +
+                                    extractNicknames(rightResult))
+                                    .distinctBy { it.lowercase() }
+                                    .take(14)
+                                val before = collectedNames.size
+                                detected.forEach { collectedNames.add(it) }
+                                val names = collectedNames.toList().take(14)
+                                val joined = names.joinToString("|")
+                                if (names.isNotEmpty() &&
+                                    (joined != lastText || collectedNames.size > before)) {
+                                    lastText = joined
+                                    sendBroadcast(Intent(ACTION_OCR_RESULT)
+                                        .setPackage(packageName)
+                                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(names)))
+                                }
+                            }
+                            .addOnCompleteListener {
+                                leftCrop.recycle()
+                                rightCrop.recycle()
+                                processing = false
+                            }
                     }
-                    .addOnCompleteListener {
-                        cropped.recycle()
+                    .addOnFailureListener {
+                        leftCrop.recycle()
+                        rightCrop.recycle()
                         processing = false
                     }
 
