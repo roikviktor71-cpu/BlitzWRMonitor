@@ -25,6 +25,7 @@ class OverlayService : Service() {
     private var lastLookupKey = ""
     private var lastLookupAt = 0L
     private var lookupRunning = false
+    private var resultsDisplayed = false
     private var bubbleX = 12
     private var bubbleY = 180
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -34,18 +35,30 @@ class OverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val names = intent?.getStringArrayListExtra(ScreenCaptureService.EXTRA_NAMES).orEmpty()
-                .map { it.trim() }.filter { it.length in 3..24 }
-            if (names.isEmpty()) return
-            pendingNames.addAll(names)
-            content?.text = "Зчитано ${pendingNames.size} гравців…\nЗбираю список гравців"
+            // Once the WR table is ready, ignore late OCR fragments from the
+            // same battle. They used to overwrite the table with a loading
+            // message and start another lookup, causing visible flicker.
+            if (resultsDisplayed) return
+            if (lookupRunning) return
+
+            val incoming = intent
+                ?.getStringArrayListExtra(ScreenCaptureService.EXTRA_NAMES)
+                .orEmpty()
+                .map { it.trim() }
+                .filter { it.length in 3..24 }
+
+            if (incoming.isEmpty()) return
+            for (name in incoming) {
+                if (pendingNames.size >= 14) break
+                pendingNames.add(name)
+            }
+            if (pendingNames.isEmpty()) return
+
             handler.removeCallbacks(lookupRunnable)
-            // Start as soon as the full 14-player roster is collected.
-            // If fewer names are visible, use a short quiet window so API
-            // lookup can begin while the battle intro is still on screen.
             if (pendingNames.size >= 14) {
                 handler.post(lookupRunnable)
             } else {
+                content?.text = "Зчитано ${pendingNames.size} гравців…\nЗбираю список гравців"
                 handler.postDelayed(lookupRunnable, 350L)
             }
         }
@@ -55,10 +68,7 @@ class OverlayService : Service() {
         val names = pendingNames.toList().take(14)
         if (names.isEmpty()) return
         val key = names.joinToString("|")
-        if (lookupRunning) {
-            content?.text = "Зчитано ${names.size} гравців\nЗапит до EU уже виконується…"
-            return
-        }
+        if (lookupRunning || resultsDisplayed) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (key == lastLookupKey && now - lastLookupAt < 15000L) {
             content?.text = "Зчитано ${names.size} гравців\nОчікую відповідь EU або повторну спробу…"
@@ -78,10 +88,7 @@ class OverlayService : Service() {
                     if (error != null) append("\nПомилка: ").append(error)
                 }
                 lookupRunning = false
-                if (pendingNames.size > names.size) {
-                    handler.removeCallbacks(lookupRunnable)
-                    handler.post(lookupRunnable)
-                }
+                resultsDisplayed = true
             }
         }
     }
