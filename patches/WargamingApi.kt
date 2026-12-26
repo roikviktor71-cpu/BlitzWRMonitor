@@ -151,8 +151,10 @@ object WargamingApi {
                 )
 
             } catch (e: Exception) {
+                // An API/network failure is not proof that OCR names are real.
+                // Return no player rows rather than displaying unverified guesses.
                 callback(
-                    clean.map { PlayerResult(it, "—") },
+                    emptyList(),
                     e.message ?: "Помилка API"
                 )
             }
