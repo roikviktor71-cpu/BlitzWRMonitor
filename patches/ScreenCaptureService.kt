@@ -64,6 +64,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var rosterCaptured = false
     @Volatile private var captureNoticeSent = false
     private var firstRosterHitAt = 0L
+    private var lastCapturedRosterFingerprint = ""
     @Volatile private var paused = false
     private val pauseReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -305,7 +306,15 @@ class ScreenCaptureService : Service() {
                     // disabling OCR after the first result.
                     val visibleRosterRows = leftFrame.count { it.isNotEmpty() } +
                         rightFrame.count { it.isNotEmpty() }
-                    if (rosterCaptured && visibleRosterRows >= 8) {
+                    fun frameFingerprint(rows: Array<MutableMap<String, Int>>): String =
+                        rows.map { row -> row.maxByOrNull { it.value }?.key ?: "_" }
+                            .joinToString(",")
+                    val currentFingerprint = frameFingerprint(leftFrame) + "|" +
+                        frameFingerprint(rightFrame)
+                    // Do not mistake the still-visible roster from the same battle
+                    // for a new match. Rearm only after a different full roster appears.
+                    if (rosterCaptured && visibleRosterRows >= 8 &&
+                        currentFingerprint != lastCapturedRosterFingerprint) {
                         rosterCaptured = false
                         firstRosterHitAt = 0L
                         leftVotes.forEach { it.clear() }
@@ -352,6 +361,8 @@ class ScreenCaptureService : Service() {
                     if (total >= 8 && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
                     val elapsed = if (firstRosterHitAt == 0L) 0L else frameNow - firstRosterHitAt
                     if (!rosterCaptured && total >= 8 && (total >= 12 || elapsed >= 900L)) {
+                        lastCapturedRosterFingerprint = frameFingerprint(leftFrame) + "|" +
+                            frameFingerprint(rightFrame)
                         rosterCaptured = true
                         val snapshot = (leftCollectedNames.toList() + rightCollectedNames.toList())
                             .distinctBy { it.lowercase() }.take(14)
