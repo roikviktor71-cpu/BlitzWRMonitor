@@ -37,10 +37,18 @@ class OverlayService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ScreenCaptureService.ACTION_OCR_STATUS) {
+                // Never let our own floating panel cover the roster while
+                // MediaProjection is reading the game screen. Keep the latest
+                // diagnostic text and let the user reopen the panel with WR.
+                if (panelVisible) {
+                    panel?.let { if (it.isAttachedToWindow) wm.removeView(it) }
+                    panel = null
+                    content = null
+                    panelVisible = false
+                }
                 if (!resultsDisplayed && !lookupRunning) {
                     latestStatus = intent.getStringExtra(ScreenCaptureService.EXTRA_STATUS)
                         ?: latestStatus
-                    content?.text = latestStatus
                 }
                 return
             }
