@@ -100,8 +100,8 @@ object WargamingApi {
 
                 if (idToName.isEmpty()) {
                     callback(
-                        emptyList(),
-                        "Не вдалося підтвердити жоден нік через точний пошук Wargaming EU"
+                        cachedPlayers,
+                        if (cachedPlayers.isEmpty()) "Не вдалося підтвердити жоден нік через точний пошук Wargaming EU" else null
                     )
                     return@execute
                 }
@@ -179,8 +179,8 @@ object WargamingApi {
                 // An API/network failure is not proof that OCR names are real.
                 // Return no player rows rather than displaying unverified guesses.
                 callback(
-                    emptyList(),
-                    e.message ?: "Помилка API"
+                    cachedPlayers,
+                    if (cachedPlayers.isEmpty()) e.message ?: "Помилка API" else null
                 )
             }
         }
