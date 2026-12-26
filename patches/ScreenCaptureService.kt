@@ -252,7 +252,13 @@ class ScreenCaptureService : Service() {
                     val x2 = (captureWidth * nx2).toInt().coerceIn(x1 + 1, captureWidth)
                     val y2 = (captureHeight * ny2).toInt().coerceIn(y1 + 1, captureHeight)
                     val part = Bitmap.createBitmap(bitmap, x1, y1, x2 - x1, y2 - y1)
-                    val scaled = Bitmap.createScaledBitmap(part, part.width * 3, part.height * 3, true)
+                    // Keep text near ML Kit's recommended native character size.
+                    // Loading roster glyphs are already ~16-20 px high; countdown
+                    // glyphs are smaller, so a modest 1.5x enlargement is sufficient.
+                    val scale = 1.5f
+                    val scaled = Bitmap.createScaledBitmap(
+                        part, (part.width * scale).toInt(), (part.height * scale).toInt(), true
+                    )
                     part.recycle()
                     return TeamCrop(scaled, side, layout)
                 }
@@ -335,8 +341,12 @@ class ScreenCaptureService : Service() {
                     // A fresh 8+ row roster after a completed battle means a new match.
                     // Keep the projection alive between battles instead of permanently
                     // disabling OCR after the first result.
-                    val visibleRosterRows = leftFrame.count { it.isNotEmpty() } +
-                        rightFrame.count { it.isNotEmpty() }
+                    val leftVisibleRows = leftFrame.count { it.isNotEmpty() }
+                    val rightVisibleRows = rightFrame.count { it.isNotEmpty() }
+                    val visibleRosterRows = leftVisibleRows + rightVisibleRows
+                    // A real 7v7 roster has repeated, aligned rows on BOTH sides.
+                    // Never treat isolated HUD labels, tank names or battle text as a roster.
+                    val rosterGeometryValid = leftVisibleRows >= 5 && rightVisibleRows >= 5
                     fun frameFingerprint(rows: Array<MutableMap<String, Int>>): String =
                         rows.map { row -> row.maxByOrNull { it.value }?.key ?: "_" }
                             .joinToString(",")
@@ -344,7 +354,7 @@ class ScreenCaptureService : Service() {
                         frameFingerprint(rightFrame)
                     // Do not mistake the still-visible roster from the same battle
                     // for a new match. Rearm only after a different full roster appears.
-                    if (rosterCaptured && visibleRosterRows >= 8 &&
+                    if (rosterCaptured && rosterGeometryValid &&
                         currentFingerprint != lastCapturedRosterFingerprint) {
                         rosterCaptured = false
                         firstRosterHitAt = 0L
@@ -360,7 +370,7 @@ class ScreenCaptureService : Service() {
                             values.forEach { (name, count) -> target[row][name] = (target[row][name] ?: 0) + count }
                         }
                     }
-                    if (!rosterCaptured) {
+                    if (!rosterCaptured && rosterGeometryValid) {
                         mergeFrameVotes(leftFrame, leftVotes)
                         mergeFrameVotes(rightFrame, rightVotes)
                     }
@@ -389,9 +399,12 @@ class ScreenCaptureService : Service() {
                     rightCollectedNames.clear()
                     rightCollectedNames.addAll(rightNames.take(7))
                     val total = leftCollectedNames.size + rightCollectedNames.size
-                    if (total >= 8 && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
+                    val bothTeamsPresent = leftCollectedNames.size >= 5 && rightCollectedNames.size >= 5
+                    if (bothTeamsPresent && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
+                    if (!bothTeamsPresent) firstRosterHitAt = 0L
                     val elapsed = if (firstRosterHitAt == 0L) 0L else frameNow - firstRosterHitAt
-                    if (!rosterCaptured && total >= 8 && (total >= 12 || elapsed >= 900L)) {
+                    if (!rosterCaptured && bothTeamsPresent && total >= 10 &&
+                        (total >= 12 || elapsed >= 1500L)) {
                         lastCapturedRosterFingerprint = frameFingerprint(leftFrame) + "|" +
                             frameFingerprint(rightFrame)
                         rosterCaptured = true
