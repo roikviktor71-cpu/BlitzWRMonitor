@@ -53,6 +53,9 @@ class ScreenCaptureService : Service() {
     private var lastText = ""
     private val leftCollectedNames = linkedSetOf<String>()
     private val rightCollectedNames = linkedSetOf<String>()
+    // Per-row voting prevents one bad OCR frame from poisoning a player's name.
+    private val leftVotes = Array(7) { mutableMapOf<String, Int>() }
+    private val rightVotes = Array(7) { mutableMapOf<String, Int>() }
     private var processing = false
     private var lastFrameAt = 0L
     private var lastDiagnosticAt = 0L
@@ -193,105 +196,113 @@ class ScreenCaptureService : Service() {
 
                 bitmap.copyPixelsFromBuffer(plane.buffer)
 
-                // The Blitz roster is seven fixed-height rows on each screen edge.
-                // OCR each nickname cell separately: tank names, tiers and HUD text
-                // cannot be merged into the same recognized line.
-                val rosterBottom = (height * 0.32f).toInt().coerceAtMost(height)
-                val rowHeight = rosterBottom / 7
-                val leftStart = (width * 0.035f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.205f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.795f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.995f).toInt().coerceAtMost(width)
-
-                val rowBitmaps = mutableListOf<Bitmap>()
-                for (row in 0 until 7) {
-                    val y = row * rowHeight
-                    val h = if (row == 6) rosterBottom - y else rowHeight
-                    if (h <= 0) continue
-                    val leftCell = Bitmap.createBitmap(bitmap, leftStart, y,
-                        (leftEnd - leftStart).coerceAtLeast(1), h)
-                    val rightCell = Bitmap.createBitmap(bitmap, rightStart, y,
-                        (rightEnd - rightStart).coerceAtLeast(1), h)
-                    rowBitmaps.add(Bitmap.createScaledBitmap(leftCell,
-                        leftCell.width * 3, leftCell.height * 3, true))
-                    rowBitmaps.add(Bitmap.createScaledBitmap(rightCell,
-                        rightCell.width * 3, rightCell.height * 3, true))
-                    leftCell.recycle()
-                    rightCell.recycle()
-                }
+                // Read only nickname columns. One OCR pass per team is much
+                // faster than 14 tiny passes; line bounding boxes map text to rows.
+                val rosterBottom = (height * 0.285f).toInt().coerceAtMost(height)
+                val leftStart = (width * 0.065f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.178f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.865f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.982f).toInt().coerceAtMost(width)
+                val leftCell = Bitmap.createBitmap(bitmap, leftStart, 0,
+                    (leftEnd - leftStart).coerceAtLeast(1), rosterBottom)
+                val rightCell = Bitmap.createBitmap(bitmap, rightStart, 0,
+                    (rightEnd - rightStart).coerceAtLeast(1), rosterBottom)
                 bitmap.recycle()
 
-                val rowTasks = rowBitmaps.map { cell ->
-                    recognizer.process(InputImage.fromBitmap(cell, 0))
-                }
-                com.google.android.gms.tasks.Tasks.whenAllSuccess<Text>(rowTasks)
-                    .addOnSuccessListener { results ->
-                        val leftNames = linkedSetOf<String>()
-                        val rightNames = linkedSetOf<String>()
-                        val rowDiagnostics = mutableListOf<String>()
-                        results.forEachIndexed { index, textResult ->
-                            val side = if (index % 2 == 0) "L" else "R"
-                            val row = index / 2 + 1
-                            val raw = textResult.text.replace(Regex("\\s+"), " ").trim()
-                                .take(48).ifBlank { "<пусто>" }
-                            val nick = extractNickname(textResult)
-                            if (nick != null) {
-                                if (index % 2 == 0) leftNames.add(nick) else rightNames.add(nick)
-                                rowDiagnostics.add("$side$row: $raw => $nick")
+                val leftScaled = Bitmap.createScaledBitmap(leftCell,
+                    leftCell.width * 3, leftCell.height * 3, true)
+                val rightScaled = Bitmap.createScaledBitmap(rightCell,
+                    rightCell.width * 3, rightCell.height * 3, true)
+                leftCell.recycle()
+                rightCell.recycle()
+
+                val leftTask = recognizer.process(InputImage.fromBitmap(leftScaled, 0))
+                val rightTask = recognizer.process(InputImage.fromBitmap(rightScaled, 0))
+                com.google.android.gms.tasks.Tasks.whenAllSuccess<Text>(
+                    listOf(leftTask, rightTask)
+                ).addOnSuccessListener { results ->
+                    val leftResult = results[0]
+                    val rightResult = results[1]
+                    val rowDiagnostics = mutableListOf<String>()
+
+                    fun addVotes(result: Text, side: String, votes: Array<MutableMap<String, Int>>) {
+                        val rowHeightPx = (rosterBottom * 3f) / 7f
+                        for (line in result.textBlocks.flatMap { it.lines }) {
+                            val box = line.boundingBox ?: continue
+                            val row = (box.centerY() / rowHeightPx).toInt().coerceIn(0, 6)
+                            val raw = line.text.trim()
+                            val noClan = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(raw, "")
+                            val token = Regex("[A-Za-z0-9_.-]{3,24}")
+                                .findAll(noClan).map { it.value }
+                                .filter { it.any(Char::isLetter) }
+                                .maxByOrNull { it.length }
+                            if (token != null && token.uppercase() !in IGNORED) {
+                                val key = token.lowercase()
+                                votes[row][key] = (votes[row][key] ?: 0) + 1
+                                rowDiagnostics.add("$side${row + 1}: $raw")
                             } else {
-                                rowDiagnostics.add("$side$row: $raw => ВІДХИЛЕНО")
+                                rowDiagnostics.add("$side${row + 1}: $raw => відхилено")
                             }
                         }
+                    }
 
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastDiagnosticAt >= 1200L) {
-                            lastDiagnosticAt = now
-                            val status = buildString {
-                                append("OCR: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
-                                append("Зібрано: ${leftCollectedNames.size + rightCollectedNames.size}/14\n")
-                                append(rowDiagnostics.joinToString("\n"))
-                            }
-                            sendBroadcast(Intent(ACTION_OCR_STATUS)
-                                .setPackage(packageName)
-                                .putExtra(EXTRA_STATUS, status))
+                    addVotes(leftResult, "L", leftVotes)
+                    addVotes(rightResult, "R", rightVotes)
+
+                    fun stable(votes: Array<MutableMap<String, Int>>): List<String> =
+                        votes.mapNotNull { row ->
+                            row.entries.filter { it.value >= 2 }
+                                .maxByOrNull { it.value }?.key
                         }
 
-                        // A roster is considered visible when several independent
-                        // row cells are readable on both sides.
-                        val rosterVisible = leftNames.size >= 2 && rightNames.size >= 2
-                        if (rosterVisible) {
-                            if (firstRosterHitAt == 0L) firstRosterHitAt = now
-                            leftNames.forEach { if (leftCollectedNames.size < 7) leftCollectedNames.add(it) }
-                            rightNames.forEach { if (rightCollectedNames.size < 7) rightCollectedNames.add(it) }
-                        } else if (!rosterCaptured &&
-                            (leftCollectedNames.isEmpty() || rightCollectedNames.isEmpty())) {
-                            firstRosterHitAt = 0L
+                    val leftNames = stable(leftVotes)
+                    val rightNames = stable(rightVotes)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastDiagnosticAt >= 500L) {
+                        lastDiagnosticAt = now
+                        val status = buildString {
+                            append("OCR: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
+                            append("Зібрано: ${leftNames.size + rightNames.size}/14\n")
+                            append(rowDiagnostics.take(14).joinToString("\n"))
                         }
+                        sendBroadcast(Intent(ACTION_OCR_STATUS)
+                            .setPackage(packageName)
+                            .putExtra(EXTRA_STATUS, status))
+                    }
 
-                        val elapsed = if (firstRosterHitAt == 0L) 0L else now - firstRosterHitAt
-                        val snapshot = (leftCollectedNames.take(7) + rightCollectedNames.take(7))
+                    leftCollectedNames.clear()
+                    leftCollectedNames.addAll(leftNames.take(7))
+                    rightCollectedNames.clear()
+                    rightCollectedNames.addAll(rightNames.take(7))
+
+                    val total = leftCollectedNames.size + rightCollectedNames.size
+                    if (total >= 8 && firstRosterHitAt == 0L) firstRosterHitAt = now
+                    val elapsed = if (firstRosterHitAt == 0L) 0L else now - firstRosterHitAt
+
+                    // Start API as soon as a useful stable subset is ready;
+                    // don't wait for all 14 if the intro countdown is short.
+                    if (!rosterCaptured && total >= 8 &&
+                        (total >= 12 || elapsed >= 900L)) {
+                        rosterCaptured = true
+                        val snapshot = (leftCollectedNames.toList() + rightCollectedNames.toList())
                             .distinctBy { it.lowercase() }.take(14)
-                        if (!rosterCaptured && snapshot.isNotEmpty() &&
-                            (snapshot.size >= 14 || (firstRosterHitAt != 0L && elapsed >= 2500L))) {
-                            rosterCaptured = true
-                            lastText = snapshot.joinToString("|")
-                            sendBroadcast(Intent(ACTION_OCR_RESULT)
-                                .setPackage(packageName)
-                                .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
-                        }
+                        sendBroadcast(Intent(ACTION_OCR_RESULT)
+                            .setPackage(packageName)
+                            .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
                     }
-                    .addOnFailureListener {
-                        if (now - lastDiagnosticAt >= 1200L) {
-                            lastDiagnosticAt = now
-                            sendBroadcast(Intent(ACTION_OCR_STATUS)
-                                .setPackage(packageName)
-                                .putExtra(EXTRA_STATUS, "Помилка OCR: не вдалося прочитати рядки"))
-                        }
+                }.addOnFailureListener {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastDiagnosticAt >= 500L) {
+                        lastDiagnosticAt = now
+                        sendBroadcast(Intent(ACTION_OCR_STATUS)
+                            .setPackage(packageName)
+                            .putExtra(EXTRA_STATUS, "Помилка OCR: не вдалося прочитати колонки"))
                     }
-                    .addOnCompleteListener {
-                        rowBitmaps.forEach { if (!it.isRecycled) it.recycle() }
-                        processing = false
-                    }
+                }.addOnCompleteListener {
+                    if (!leftScaled.isRecycled) leftScaled.recycle()
+                    if (!rightScaled.isRecycled) rightScaled.recycle()
+                    processing = false
+                }
 
             } catch (_: Exception) {
                 processing = false
