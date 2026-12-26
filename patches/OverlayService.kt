@@ -98,7 +98,7 @@ class OverlayService : Service() {
         lookupRunning = true
         latestStatus = "Зчитано ${names.size} гравців\nЗапитую акаунти EU…"
         content?.text = latestStatus
-        WargamingApi.lookup(names) { players, error ->
+        WargamingApi.lookup(this, names) { players, error ->
             handler.post {
                 // Persist the completed table even when the floating panel is closed.
                 // The user may reopen it after the API callback has finished.
