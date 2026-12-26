@@ -47,6 +47,7 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var lastText = ""
+    private val collectedNames = linkedSetOf<String>()
     private var processing = false
     private var lastFrameAt = 0L
 
@@ -177,7 +178,7 @@ private fun extractNicknames(
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (processing || now - lastFrameAt < 2500L) {
+            if (processing || now - lastFrameAt < 500L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
@@ -207,19 +208,22 @@ private fun extractNicknames(
                     InputImage.fromBitmap(cropped, 0)
                 )
                     .addOnSuccessListener { result ->
-                        val names = extractNicknames(result, width, height)
+                        val detected = extractNicknames(result, width, height)
+                        val before = collectedNames.size
+                        detected.forEach { collectedNames.add(it) }
+
+                        // Keep names found in earlier frames: the in-game roster
+                        // is visible only briefly and OCR may see different rows
+                        // on consecutive frames.
+                        val names = collectedNames.toList().take(14)
                         val joined = names.joinToString("|")
 
-                        if (joined.isNotEmpty() && joined != lastText) {
+                        if (names.isNotEmpty() && (joined != lastText || collectedNames.size > before)) {
                             lastText = joined
-
                             sendBroadcast(
                                 Intent(ACTION_OCR_RESULT)
                                     .setPackage(packageName)
-                                    .putStringArrayListExtra(
-                                        EXTRA_NAMES,
-                                        ArrayList(names)
-                                    )
+                                    .putStringArrayListExtra(EXTRA_NAMES, ArrayList(names))
                             )
                         }
                     }
