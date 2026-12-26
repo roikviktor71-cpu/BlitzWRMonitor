@@ -84,8 +84,8 @@ object WargamingApi {
 
                 if (idToName.isEmpty()) {
                     callback(
-                        clean.map { PlayerResult(it, "—") },
-                        "EU не відповів вчасно або не знайшов акаунти"
+                        emptyList(),
+                        "Не вдалося підтвердити жоден нік через точний пошук Wargaming EU"
                     )
                     return@execute
                 }
@@ -134,14 +134,20 @@ object WargamingApi {
                     wrByName[nickname.lowercase(Locale.ROOT)] = wr
                 }
 
+                // Only return accounts that were confirmed by exact nickname
+                // lookup. Never present unverified OCR fragments as real players.
+                val verifiedPlayers = idToName.values.map { verifiedName ->
+                    PlayerResult(
+                        verifiedName,
+                        wrByName[verifiedName.lowercase(Locale.ROOT)] ?: "—"
+                    )
+                }
+                val unmatchedCount = clean.size - verifiedPlayers.size
                 callback(
-                    clean.map {
-                        PlayerResult(
-                            it,
-                            wrByName[it.lowercase(Locale.ROOT)] ?: "—"
-                        )
-                    },
-                    null
+                    verifiedPlayers,
+                    if (unmatchedCount > 0) {
+                        "Підтверджено ${verifiedPlayers.size}; не знайдено точних збігів: ${unmatchedCount}"
+                    } else null
                 )
 
             } catch (e: Exception) {
