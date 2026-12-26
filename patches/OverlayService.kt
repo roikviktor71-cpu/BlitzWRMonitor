@@ -197,7 +197,9 @@ class OverlayService : Service() {
                 .putExtra(ScreenCaptureService.EXTRA_PAUSED, false))
             return
         }
-        // Keep the panel below the roster so it never covers player names.
+        // Keep the panel centered at the bottom: both team rosters are drawn
+        // in the upper left/right corners during countdown and on the side columns
+        // during loading. A right-side panel hides the enemy nicknames from OCR.
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -235,7 +237,7 @@ class OverlayService : Service() {
             dp(294), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.END; x = dp(8); y = dp(70) }
+        ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; x = 0; y = dp(8) }
         wm.addView(box, p)
         panel = box; panelVisible = true
     }
