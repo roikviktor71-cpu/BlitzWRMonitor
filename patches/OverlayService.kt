@@ -103,7 +103,13 @@ class OverlayService : Service() {
                         players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\n') }
                     }
                     append("\nWargaming EU")
-                    if (error != null) append("\nПомилка: ").append(error)
+                    if (error != null) {
+                        append("\nПомилка: ").append(error)
+                        append("\nВідправлено в API:")
+                        names.forEachIndexed { index, nickname ->
+                            append("\n").append(index + 1).append(". ").append(nickname)
+                        }
+                    }
                 }
                 content?.text = latestStatus
                 lookupRunning = false
