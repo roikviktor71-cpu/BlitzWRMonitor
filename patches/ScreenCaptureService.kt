@@ -208,10 +208,10 @@ private fun extractNicknames(result: Text): List<String> {
                 val cropHeight = (bottom - top).coerceAtLeast(1)
                 // Landscape Blitz roster: left nicknames are beside tank names;
                 // enemy nicknames are in the far-right column.
-                val leftStart = (width * 0.02f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.16f).toInt().coerceAtMost(width)
+                val leftStart = (width * 0.065f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.18f).toInt().coerceAtMost(width)
                 val rightStart = (width * 0.80f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.995f).toInt().coerceAtMost(width)
+                val rightEnd = (width * 0.97f).toInt().coerceAtMost(width)
 
                 val leftSmall = Bitmap.createBitmap(bitmap, leftStart, top,
                     (leftEnd - leftStart).coerceAtLeast(1), cropHeight)
@@ -238,7 +238,7 @@ private fun extractNicknames(result: Text): List<String> {
                                 // Queue time can be minutes. Start the 2.5-second
                                 // collection window ONLY when the centered battle
                                 // roster is actually visible in both columns.
-                                val rosterVisible = leftNames.size >= 3 && rightNames.size >= 3
+                                val rosterVisible = leftNames.size >= 2 && rightNames.size >= 2
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 if (now - lastDiagnosticAt >= 1200L) {
                                     lastDiagnosticAt = now
@@ -252,10 +252,11 @@ private fun extractNicknames(result: Text): List<String> {
                                     leftNames.forEach { if (leftCollectedNames.size < 7) leftCollectedNames.add(it) }
                                     rightNames.forEach { if (rightCollectedNames.size < 7) rightCollectedNames.add(it) }
                                 } else if (!rosterCaptured) {
-                                    // Ignore isolated HUD/player labels while matchmaking.
-                                    firstRosterHitAt = 0L
-                                    leftCollectedNames.clear()
-                                    rightCollectedNames.clear()
+                                    // Keep names already recognized: OCR may miss a row for
+                                    // one frame because of animation, effects, or compression.
+                                    if (leftCollectedNames.isEmpty() || rightCollectedNames.isEmpty()) {
+                                        firstRosterHitAt = 0L
+                                    }
                                 }
 
                                 val elapsed = if (firstRosterHitAt == 0L) 0L
