@@ -49,7 +49,7 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var lastText = ""
-    private val collectedNames = linkedSetOf<String>()
+    private val leftCollectedNames = linkedSetOf<String>()\n    private val rightCollectedNames = linkedSetOf<String>()
     private var processing = false
     private var lastFrameAt = 0L
     @Volatile private var rosterCaptured = false
@@ -130,27 +130,27 @@ private fun extractNicknames(result: Text): List<String> {
         "EUROPE", "EU", "ATTACK", "READY", "PLAYER"
     )
 
-    // Game roster lines may show a clan tag before or after the nickname.
-    // Keep only the account nickname; the clan tag is not part of the API name.
-    val tagged = Regex("(?:\\[)?[A-Za-z0-9_-]{2,10}\\]\\s*([A-Za-z0-9_.-]{3,24})")
-    val plain = Regex("([A-Za-z0-9_.-]{3,24})(?:\\s*\\[[A-Za-z0-9_-]{2,10}\\])?")
+    // The crop is restricted to the nickname column. Remove a clan tag
+    // whether the game renders it before or after the account nickname.
+    val clanPrefix = Regex("^\\s*\\[[A-Za-z0-9_-]{1,10}\\]\\s*")
+    val clanSuffix = Regex("\\s*\\[[A-Za-z0-9_-]{1,10}\\]\\s*$")
+    val nickPattern = Regex("^[A-Za-z0-9_.-]{3,24}$")
     val found = linkedSetOf<String>()
 
     for (line in result.textBlocks.flatMap { it.lines }) {
-        val value = line.text.trim()
-        val taggedMatch = tagged.find(value)
-        val candidate = taggedMatch?.groupValues?.get(1)
-            ?: plain.find(value)?.groupValues?.get(1)
-            ?: continue
-        val nick = candidate.trim('.', '_', '-')
-        if (nick.length !in 3..24) continue
-        if (!nick.matches(NICK_PATTERN)) continue
+        var value = line.text.trim()
+        value = clanPrefix.replace(value, "")
+        value = clanSuffix.replace(value, "")
+        // OCR sometimes leaves a small gap between a clan tag and nickname.
+        value = value.trim().replace(Regex("\\s+"), "")
+        val nick = value.trim('.', '_', '-')
+        if (nick.length !in 3..24 || !nick.matches(nickPattern)) continue
         if (nick.uppercase() in ignored) continue
-        if (nick.any(Char::isDigit) || nick.any(Char::isLowerCase)) {
-            found.add(nick)
-        }
+        // Reject tank tiers/short labels and purely numeric OCR fragments.
+        if (nick.none(Char::isLetter) || nick.length < 4) continue
+        found.add(nick)
     }
-    return found.take(14)
+    return found.toList()
 }
 
     private fun startCapture() {
@@ -236,25 +236,26 @@ private fun extractNicknames(result: Text): List<String> {
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 if (rosterVisible) {
                                     if (firstRosterHitAt == 0L) firstRosterHitAt = now
-                                    (leftNames + rightNames).forEach { candidate ->
-                                        if (collectedNames.size < 14) collectedNames.add(candidate)
-                                    }
+                                    leftNames.forEach { if (leftCollectedNames.size < 7) leftCollectedNames.add(it) }
+                                    rightNames.forEach { if (rightCollectedNames.size < 7) rightCollectedNames.add(it) }
                                 } else if (!rosterCaptured) {
                                     // Ignore isolated HUD/player labels while matchmaking.
                                     firstRosterHitAt = 0L
-                                    collectedNames.clear()
+                                    leftCollectedNames.clear()
+                                    rightCollectedNames.clear()
                                 }
 
                                 val elapsed = if (firstRosterHitAt == 0L) 0L
                                     else now - firstRosterHitAt
-                                if (!rosterCaptured && rosterVisible && collectedNames.isNotEmpty() &&
-                                    (collectedNames.size >= 14 || elapsed >= 2500L)) {
+                                val snapshot = (leftCollectedNames.take(7) + rightCollectedNames.take(7))
+                                if (!rosterCaptured && rosterVisible && snapshot.size >= 6 &&
+                                    (snapshot.size >= 14 || elapsed >= 2500L)) {
                                     rosterCaptured = true
-                                    val snapshot = collectedNames.toList().take(14)
+                                    val finalSnapshot = snapshot.distinctBy { it.lowercase() }.take(14)
                                     lastText = snapshot.joinToString("|")
                                     sendBroadcast(Intent(ACTION_OCR_RESULT)
                                         .setPackage(packageName)
-                                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
+                                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(finalSnapshot)))
                                 }
                             }
                             .addOnCompleteListener {
