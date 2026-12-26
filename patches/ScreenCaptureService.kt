@@ -107,21 +107,28 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun extractNicknames(text: String): List<String> {
-        return text.lineSequence()
-            .map { line ->
-                line.trim()
-                    .replace(Regex("\\s+"), "")
-                    .replace(Regex("[^A-Za-z0-9_.-]"), "")
-            }
-            .filter { it.length in 3..24 }
-            .filter { NICK_PATTERN.matches(it) }
-            .filter { it.any(Char::isLetter) }
-            .filter { it.uppercase() !in IGNORED }
-            .distinctBy { it.lowercase() }
-            .take(14)
-            .toList()
-    }
+    
+private fun extractNicknames(text: String): List<String> {
+    val ignored = IGNORED + setOf(
+        "PING", "FPS", "API", "OCR", "SEARCH",
+        "INVALID", "ACCOUNT", "STATISTICS",
+        "MONITOR", "BLITZWR", "BLITZWRMONITOR",
+        "EUROPE", "EU"
+    )
+
+    return Regex("[A-Za-z][A-Za-z0-9_.-]{2,23}")
+        .findAll(text)
+        .map { it.value.trim('.', '_', '-') }
+        .filter { it.length in 3..24 }
+        .filter { NICK_PATTERN.matches(it) }
+        .filter { it.uppercase() !in ignored }
+        .filter { !it.uppercase().startsWith("BLITZWR") }
+        .filter { it.any(Char::isDigit) || it.any(Char::isLowerCase) }
+        .distinctBy { it.lowercase() }
+        .take(14)
+        .toList()
+}
+
 
     private fun startCapture() {
         val metrics = DisplayMetrics()
