@@ -12,7 +12,10 @@ object WargamingApi {
     private const val APPLICATION_ID = "2c817d61e950c2e819e27e0c032e7fcb"
     private const val BASE = "https://api.wotblitz.eu/wotb/"
 
+    // One coordinator plus parallel exact-name lookups; resolving up to 14
+    // players sequentially was too slow for the short battle-intro window.
     private val executor = Executors.newSingleThreadExecutor()
+    private val lookupPool = Executors.newFixedThreadPool(6)
 
     data class PlayerResult(
         val nickname: String,
@@ -37,33 +40,39 @@ object WargamingApi {
             try {
                 val idToName = linkedMapOf<String, String>()
 
-                for (nickname in clean) {
-                    val query = Uri.Builder()
-                        .appendQueryParameter("application_id", APPLICATION_ID)
-                        .appendQueryParameter("search", nickname)
-                        .appendQueryParameter("type", "exact")
-                        .appendQueryParameter("limit", "1")
-                        .build().encodedQuery
+                val lookups = clean.map { nickname ->
+                    lookupPool.submit<Pair<String, String>?> {
+                        val query = Uri.Builder()
+                            .appendQueryParameter("application_id", APPLICATION_ID)
+                            .appendQueryParameter("search", nickname)
+                            .appendQueryParameter("type", "exact")
+                            .appendQueryParameter("limit", "1")
+                            .build().encodedQuery
 
-                    val json = getJson(BASE + "account/list/?$query")
-                    check(json.optString("status") == "ok") {
-                        apiError(json)
-                    }
-
-                    val data = json.optJSONArray("data") ?: continue
-
-                    for (i in 0 until data.length()) {
-                        val item = data.optJSONObject(i) ?: continue
-                        val id = item.optLong("account_id", 0L)
-                        val actualName = item.optString("nickname", "")
-
-                        if (id > 0 &&
-                            actualName.equals(nickname, ignoreCase = true)
-                        ) {
-                            idToName[id.toString()] = actualName
-                            break
+                        val json = getJson(BASE + "account/list/?$query")
+                        check(json.optString("status") == "ok") {
+                            apiError(json)
                         }
+
+                        val data = json.optJSONArray("data") ?: return@submit null
+                        var match: Pair<String, String>? = null
+
+                        for (i in 0 until data.length()) {
+                            val item = data.optJSONObject(i) ?: continue
+                            val id = item.optLong("account_id", 0L)
+                            val actualName = item.optString("nickname", "")
+                            if (id > 0 && actualName.equals(nickname, ignoreCase = true)) {
+                                match = id.toString() to actualName
+                                break
+                            }
+                        }
+                        match
                     }
+                }
+
+                for (lookup in lookups) {
+                    val match = lookup.get() ?: continue
+                    idToName[match.first] = match.second
                 }
 
                 if (idToName.isEmpty()) {
