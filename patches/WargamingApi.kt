@@ -1,6 +1,7 @@
 
 package com.blitzwr.monitor
 
+import android.content.Context
 import android.net.Uri
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -17,6 +18,7 @@ object WargamingApi {
     // players sequentially was too slow for the short battle-intro window.
     private val executor = Executors.newSingleThreadExecutor()
     private val lookupPool = Executors.newFixedThreadPool(6)
+    private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
 
     data class PlayerResult(
         val nickname: String,
@@ -24,6 +26,7 @@ object WargamingApi {
     )
 
     fun lookup(
+        context: Context,
         nicknames: List<String>,
         callback: (List<PlayerResult>, String?) -> Unit
     ) {
@@ -36,6 +39,19 @@ object WargamingApi {
             callback(emptyList(), "Нікнейми не знайдені")
             return
         }
+
+        val cache = context.applicationContext.getSharedPreferences("wr_cache", Context.MODE_PRIVATE)
+        val nowCached = System.currentTimeMillis()
+        val cachedPlayers = clean.mapNotNull { nickname ->
+            val key = nickname.lowercase(Locale.ROOT)
+            val savedAt = cache.getLong("time_$key", 0L)
+            if (savedAt <= 0L || nowCached - savedAt > CACHE_TTL_MS) return@mapNotNull null
+            val savedName = cache.getString("name_$key", null) ?: return@mapNotNull null
+            val savedWr = cache.getString("wr_$key", null) ?: return@mapNotNull null
+            PlayerResult(savedName, savedWr)
+        }
+        // Display known results immediately while the live API refresh runs.
+        if (cachedPlayers.isNotEmpty()) callback(cachedPlayers, null)
 
         executor.execute {
             try {
@@ -143,6 +159,15 @@ object WargamingApi {
                     )
                 }
                 val unmatchedCount = clean.size - verifiedPlayers.size
+                val editor = cache.edit()
+                val savedAt = System.currentTimeMillis()
+                verifiedPlayers.forEach { player ->
+                    val key = player.nickname.lowercase(Locale.ROOT)
+                    editor.putString("name_$key", player.nickname)
+                    editor.putString("wr_$key", player.winRate)
+                    editor.putLong("time_$key", savedAt)
+                }
+                editor.apply()
                 callback(
                     verifiedPlayers,
                     if (unmatchedCount > 0) {
