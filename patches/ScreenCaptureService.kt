@@ -286,15 +286,33 @@ class ScreenCaptureService : Service() {
                             val box = line.boundingBox ?: continue
                             val row = (box.centerY() / rowHeight).toInt().coerceIn(0, 6)
                             val raw = line.text.trim()
-                            val noClan = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(raw, " ")
+                            // ML Kit exposes word-level boxes. On the countdown HUD, use
+                            // only the half of each team row where the nickname is drawn;
+                            // never choose a tank label from the opposite half of the line.
+                            val elements = line.elements
+                            val nicknameElements = if (cropInfo.layout == "countdown") {
+                                elements.filter { element ->
+                                    val elementBox = element.boundingBox
+                                    elementBox != null && if (cropInfo.side == "L") {
+                                        elementBox.centerX() <= cropInfo.bitmap.width * 0.58f
+                                    } else {
+                                        elementBox.centerX() >= cropInfo.bitmap.width * 0.42f
+                                    }
+                                }
+                            } else elements
+                            val nicknameText = nicknameElements.joinToString(" ") { it.text }
+                            val sourceText = if (nicknameText.isBlank()) raw else nicknameText
+                            val noClan = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(sourceText, " ")
                             val tokens = Regex("[A-Za-z0-9_.-]{3,24}")
                                 .findAll(noClan).map { it.value }
                                 .filter { it.any(Char::isLetter) && it.uppercase() !in IGNORED }
+                                .filterNot { it.matches(Regex("(?i)^(M|T|IS|E|VK|AMX|Pz|Jg|WZ|Object|Obj|Type|Centurion|Sheridan|Elefant|Brawler)[0-9A-Za-z-]*$")) }
                                 .toList()
-                            // On countdown HUD, left names precede tank labels; right names follow them.
-                            // On the loading screen the crop contains only the player-name column.
-                            val token = if (cropInfo.layout == "countdown" && cropInfo.side == "R")
-                                tokens.lastOrNull() else tokens.firstOrNull()
+                            // Loading crops are already the narrow nickname columns.
+                            // Countdown crops are additionally restricted by word position.
+                            val token = tokens.singleOrNull()
+                                ?: if (cropInfo.layout == "countdown" && cropInfo.side == "R")
+                                    tokens.lastOrNull() else tokens.firstOrNull()
                             if (token != null) {
                                 val normalized = token.lowercase()
                                 votes[row][normalized] = (votes[row][normalized] ?: 0) + 1
