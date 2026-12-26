@@ -172,7 +172,7 @@ class ScreenCaptureService : Service() {
 
             val now = android.os.SystemClock.elapsedRealtime()
 
-            if (rosterCaptured || processing || now - lastFrameAt < 250L) {
+            if (rosterCaptured || processing || now - lastFrameAt < 100L) {
                 image.close()
                 return@setOnImageAvailableListener
             }
@@ -196,12 +196,12 @@ class ScreenCaptureService : Service() {
                 // The Blitz roster is seven fixed-height rows on each screen edge.
                 // OCR each nickname cell separately: tank names, tiers and HUD text
                 // cannot be merged into the same recognized line.
-                val rosterBottom = (height * 0.29f).toInt().coerceAtMost(height)
+                val rosterBottom = (height * 0.32f).toInt().coerceAtMost(height)
                 val rowHeight = rosterBottom / 7
-                val leftStart = (width * 0.060f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.185f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.865f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.985f).toInt().coerceAtMost(width)
+                val leftStart = (width * 0.035f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.205f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.795f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.995f).toInt().coerceAtMost(width)
 
                 val rowBitmaps = mutableListOf<Bitmap>()
                 for (row in 0 until 7) {
@@ -249,7 +249,7 @@ class ScreenCaptureService : Service() {
                             val status = buildString {
                                 append("OCR: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
                                 append("Зібрано: ${leftCollectedNames.size + rightCollectedNames.size}/14\n")
-                                append(rowDiagnostics.joinToString("\\n"))
+                                append(rowDiagnostics.joinToString("\n"))
                             }
                             sendBroadcast(Intent(ACTION_OCR_STATUS)
                                 .setPackage(packageName)
