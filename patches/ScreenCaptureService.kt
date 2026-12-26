@@ -53,6 +53,7 @@ class ScreenCaptureService : Service() {
     private var processing = false
     private var lastFrameAt = 0L
     @Volatile private var rosterCaptured = false
+    private var firstRosterHitAt = 0L
     @Volatile private var paused = false
     private val pauseReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -227,15 +228,19 @@ private fun extractNicknames(result: Text): List<String> {
                                     extractNicknames(rightResult))
                                     .distinctBy { it.lowercase() }
                                     .take(14)
-                                // Build one roster snapshot from the short battle-intro
-                                // window. Once 14 distinct names are collected, freeze it:
-                                // later gameplay frames and our own overlay must not alter it.
-                                detected.forEach { candidate ->
-                                    if (collectedNames.size < 14) {
-                                        collectedNames.add(candidate)
-                                    }
+                                // Collect only during the short roster-intro window.
+                                // Do not require exactly 14 OCR matches: that condition
+                                // caused the app to wait forever when OCR missed a row.
+                                if (detected.isNotEmpty() && firstRosterHitAt == 0L) {
+                                    firstRosterHitAt = android.os.SystemClock.elapsedRealtime()
                                 }
-                                if (collectedNames.size >= 14 && !rosterCaptured) {
+                                detected.forEach { candidate ->
+                                    if (collectedNames.size < 14) collectedNames.add(candidate)
+                                }
+                                val elapsed = if (firstRosterHitAt == 0L) 0L
+                                    else android.os.SystemClock.elapsedRealtime() - firstRosterHitAt
+                                if (!rosterCaptured && collectedNames.isNotEmpty() &&
+                                    (collectedNames.size >= 14 || elapsed >= 2500L)) {
                                     rosterCaptured = true
                                     val snapshot = collectedNames.toList().take(14)
                                     lastText = snapshot.joinToString("|")
