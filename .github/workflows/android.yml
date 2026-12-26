@@ -20,6 +20,7 @@ jobs:
           unzip -o BlitzWRMonitor-EU-fixed.zip -d project
           cp app-build.gradle.kts project/BlitzWRMonitor/app/build.gradle.kts
           find project -name build.gradle.kts
+          cp patches/ScreenCaptureService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/ScreenCaptureService.kt
 
       - name: Set up Java
         uses: actions/setup-java@v4
