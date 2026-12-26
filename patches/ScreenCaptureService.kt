@@ -207,7 +207,7 @@ private fun extractNicknames(
                     InputImage.fromBitmap(cropped, 0)
                 )
                     .addOnSuccessListener { result ->
-                        val names = extractNicknames(result.text, width, height)
+                        val names = extractNicknames(result, width, height)
                         val joined = names.joinToString("|")
 
                         if (joined.isNotEmpty() && joined != lastText) {
