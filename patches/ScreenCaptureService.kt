@@ -144,10 +144,7 @@ private fun extractNicknames(result: Text): List<String> {
     for (line in result.textBlocks.flatMap { it.lines }) {
         // Ignore low-confidence OCR fragments instead of treating broken
         // pieces of tank labels as real player accounts.
-        // ML Kit may return null confidence for a valid line. Only reject
-        // a line when confidence is explicitly present and genuinely low.
-        val confidence = line.confidence
-        if (confidence != null && confidence < 0.35f) continue
+        // Keep OCR lines; confidence varies widely on compressed in-game text.
         var value = line.text.trim()
         value = clanPrefix.replace(value, "")
         value = clanSuffix.replace(value, "")
@@ -216,10 +213,10 @@ private fun extractNicknames(result: Text): List<String> {
                 // enemy nicknames are in the far-right column.
                 // Focus on the actual player-name columns and exclude most
                 // tank labels, tier badges and edge decorations.
-                val leftStart = (width * 0.072f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.175f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.875f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.965f).toInt().coerceAtMost(width)
+                val leftStart = (width * 0.055f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.205f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.775f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.985f).toInt().coerceAtMost(width)
 
                 val leftSmall = Bitmap.createBitmap(bitmap, leftStart, top,
                     (leftEnd - leftStart).coerceAtLeast(1), cropHeight)
