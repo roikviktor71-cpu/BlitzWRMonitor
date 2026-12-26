@@ -130,14 +130,14 @@ private fun extractNicknames(result: Text): List<String> {
 
     // Game roster lines may show a clan tag before or after the nickname.
     // Keep only the account nickname; the clan tag is not part of the API name.
-    val tagged = Regex("\\[([A-Za-z0-9_-]{2,10})\\]\\s*([A-Za-z0-9_.-]{3,24})")
+    val tagged = Regex("(?:\\[)?[A-Za-z0-9_-]{2,10}\\]\\s*([A-Za-z0-9_.-]{3,24})")
     val plain = Regex("([A-Za-z0-9_.-]{3,24})(?:\\s*\\[[A-Za-z0-9_-]{2,10}\\])?")
     val found = linkedSetOf<String>()
 
     for (line in result.textBlocks.flatMap { it.lines }) {
         val value = line.text.trim()
         val taggedMatch = tagged.find(value)
-        val candidate = taggedMatch?.groupValues?.get(2)
+        val candidate = taggedMatch?.groupValues?.get(1)
             ?: plain.find(value)?.groupValues?.get(1)
             ?: continue
         val nick = candidate.trim('.', '_', '-')
