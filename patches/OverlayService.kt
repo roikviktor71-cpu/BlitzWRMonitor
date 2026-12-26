@@ -92,17 +92,22 @@ class OverlayService : Service() {
         content?.text = latestStatus
         WargamingApi.lookup(names) { players, error ->
             handler.post {
+                // Persist the completed table even when the floating panel is closed.
+                // The user may reopen it after the API callback has finished.
                 latestStatus = buildString {
                     append("ГРАВЕЦЬ                         WR\n")
                     append("──────────────────────────\n")
-                    players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\n') }
+                    if (players.isEmpty()) {
+                        append("Гравців не знайдено")
+                    } else {
+                        players.forEach { append(it.nickname).append("     ").append(it.winRate).append('\n') }
+                    }
                     append("\nWargaming EU")
                     if (error != null) append("\nПомилка: ").append(error)
                 }
                 content?.text = latestStatus
                 lookupRunning = false
                 resultsDisplayed = true
-                latestStatus = content?.text?.toString() ?: "WR готовий"
             }
         }
     }
