@@ -199,13 +199,15 @@ private fun extractNicknames(result: Text): List<String> {
 
                 // The roster has two narrow name columns. Crop those columns
                 // and enlarge them before OCR instead of recognizing the whole HUD.
-                val top = (height * 0.25f).toInt().coerceAtLeast(0)
-                val bottom = (height * 0.78f).toInt().coerceAtMost(height)
+                val top = 0
+                val bottom = (height * 0.30f).toInt().coerceAtMost(height)
                 val cropHeight = (bottom - top).coerceAtLeast(1)
-                val leftStart = (width * 0.11f).toInt().coerceAtLeast(0)
-                val leftEnd = (width * 0.34f).toInt().coerceAtMost(width)
-                val rightStart = (width * 0.73f).toInt().coerceAtLeast(0)
-                val rightEnd = (width * 0.94f).toInt().coerceAtMost(width)
+                // Landscape Blitz roster: left nicknames are beside tank names;
+                // enemy nicknames are in the far-right column.
+                val leftStart = (width * 0.065f).toInt().coerceAtLeast(0)
+                val leftEnd = (width * 0.185f).toInt().coerceAtMost(width)
+                val rightStart = (width * 0.84f).toInt().coerceAtLeast(0)
+                val rightEnd = (width * 0.985f).toInt().coerceAtMost(width)
 
                 val leftSmall = Bitmap.createBitmap(bitmap, leftStart, top,
                     (leftEnd - leftStart).coerceAtLeast(1), cropHeight)
