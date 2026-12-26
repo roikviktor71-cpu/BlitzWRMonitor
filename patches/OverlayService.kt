@@ -202,7 +202,7 @@ class OverlayService : Service() {
             setPadding(0, dp(6), 0, dp(4))
         }
         val scroll = ScrollView(this).apply { addView(content) }
-        box.addView(scroll, LinearLayout.LayoutParams(dp(270), dp(105)))
+        box.addView(scroll, LinearLayout.LayoutParams(dp(290), dp(250)))
         val p = WindowManager.LayoutParams(
             dp(294), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
