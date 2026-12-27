@@ -3,25 +3,33 @@ package com.blitzwr.monitor
 import java.util.Locale
 
 /**
- * Parses a single WoT Blitz roster row.
+ * Parses a Blitz roster row on either team:
+ * [optional clan tag] nickname tank name [camouflage / cosmetic label]
  *
- * Expected visual order on BOTH teams:
- *   [optional clan tag] nickname tank name
- *
- * Tank names are matched from the end, longest first, so multi-word names
- * can be supplied by the game-version-specific vehicle catalogue. A clan
- * tag is optional. We deliberately return null when the row cannot be
- * separated safely instead of forwarding a tank/clan fragment to the API.
+ * Tank names are matched from the START of the text after the nickname.
+ * Anything after the recognised tank name is retained as a cosmetic suffix
+ * and is never added to the nickname or tank name.
  */
 object NicknameRowParser {
     data class ParsedRow(
         val nickname: String,
         val clanTag: String?,
-        val tankName: String
+        val tankName: String,
+        val camouflageLabel: String? = null
     )
 
     private val clanAtStart = Regex("^\\s*\\[([A-Za-z0-9_-]{1,12})]\\s*")
     private val nicknameToken = Regex("^[A-Za-z0-9_.-]{3,24}$")
+    private val edgePunctuation = Regex("^[|:;,.]+|[|:;,.]+$")
+
+    private fun cleanToken(value: String): String =
+        value.trim().replace(edgePunctuation, "").trim()
+
+    private fun words(value: String): List<String> =
+        value.trim().replace(Regex("\\s+"), " ")
+            .split(' ')
+            .map(::cleanToken)
+            .filter { it.isNotEmpty() }
 
     fun parse(
         rawLine: String,
@@ -32,40 +40,49 @@ object NicknameRowParser {
 
         val clanMatch = clanAtStart.find(line)
         val clan = clanMatch?.groupValues?.getOrNull(1)
-        if (clanMatch != null) line = line.substring(clanMatch.range.last + 1).trim()
+        if (clanMatch != null) {
+            line = line.substring(clanMatch.range.last + 1).trim()
+        }
 
-        // OCR sometimes leaves punctuation between visual text groups.
-        line = line.replace(Regex("^[|:;,.]+|[|:;,.]+$"), "").trim()
-        if (line.isBlank()) return null
+        val rowWords = words(line)
+        if (rowWords.size < 2) return null
 
-        val tank = knownTankNames
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-            .sortedByDescending { it.length }
-            .firstOrNull { candidate ->
-                line.endsWith(candidate, ignoreCase = true) &&
-                    (line.length == candidate.length ||
-                     line[line.length - candidate.length - 1].isWhitespace())
-            } ?: return null
+        // In the Blitz roster the nickname precedes the tank name on BOTH sides.
+        val nickname = rowWords.first()
+        if (!nickname.matches(nicknameToken) || nickname.none(Char::isLetter)) return null
 
-        val prefix = line.substring(0, line.length - tank.length).trim()
-            .trimEnd('|', ':', ';', ',', '.')
-            .trim()
-        if (!prefix.matches(nicknameToken)) return null
-        if (prefix.any { it.isLetter() }.not()) return null
+        val tail = rowWords.drop(1)
+        val catalog = knownTankNames.mapNotNull { rawName ->
+            val displayName = rawName.trim().replace(Regex("\\s+"), " ")
+            if (displayName.isBlank()) return@mapNotNull null
+            val tankWords = words(displayName)
+            if (tankWords.isEmpty()) return@mapNotNull null
+            Triple(displayName, tankWords, tankWords.size)
+        }.distinctBy { it.first.lowercase(Locale.ROOT) }
+            .sortedWith(compareByDescending<Triple<String, List<String>, Int>> { it.third }
+                .thenByDescending { it.first.length })
+
+        // Match a catalogue entry at the beginning of the post-nickname text.
+        // Longest match first supports multi-word vehicle names.
+        val match = catalog.firstOrNull { (_, tankWords, _) ->
+            tail.size >= tankWords.size &&
+                tankWords.indices.all { i ->
+                    tail[i].equals(tankWords[i], ignoreCase = true)
+                }
+        } ?: return null
+
+        val camouflage = tail.drop(match.third).joinToString(" ")
+            .takeIf { it.isNotBlank() }
 
         return ParsedRow(
-            nickname = prefix,
+            nickname = nickname,
             clanTag = clan,
-            tankName = tank
+            tankName = match.first,
+            camouflageLabel = camouflage
         )
     }
 
-    /**
-     * Token/box fallback for OCR engines that split a row into word elements.
-     * The caller must pass text in screen order and a tank catalogue.
-     */
+    /** ML Kit word elements must be supplied in left-to-right screen order. */
     fun parseTokens(
         tokensInScreenOrder: List<String>,
         knownTankNames: Collection<String>
