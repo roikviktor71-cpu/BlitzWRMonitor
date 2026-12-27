@@ -29,6 +29,46 @@ jobs:
           mkdir -p project/BlitzWRMonitor/app/src/main/assets
           cp assets/tankopedia.json project/BlitzWRMonitor/app/src/main/assets/tankopedia.json
           python -c "import json; d=json.load(open('project/BlitzWRMonitor/app/src/main/assets/tankopedia.json')); assert d.get('status') == 'ok' and len(d.get('data', {})) >= 600; print('Tank catalogue entries:', len(d['data']))"
+          # Integrate the official PaddleOCR Android SDK (PP-OCRv6, ONNX Runtime).
+          curl -fL --retry 3 https://codeload.github.com/PaddlePaddle/PaddleOCR/zip/refs/heads/main -o /tmp/paddleocr.zip
+          unzip -q /tmp/paddleocr.zip 'PaddleOCR-main/deploy/ppocr-android/ppocr-sdk/*' -d /tmp/paddle-src
+          cp -a /tmp/paddle-src/PaddleOCR-main/deploy/ppocr-android/ppocr-sdk project/BlitzWRMonitor/ppocr-sdk
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('project/BlitzWRMonitor/ppocr-sdk/build.gradle.kts')
+          p.write_text('''plugins { id("com.android.library"); id("org.jetbrains.kotlin.android") }
+          android {
+              namespace = "com.paddle.ocr"
+              compileSdk = 35
+              defaultConfig { minSdk = 26 }
+              buildTypes { release { isMinifyEnabled = false } }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.1")
+              implementation("com.quickbirdstudios:opencv:4.5.3")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+              implementation("androidx.core:core-ktx:1.15.0")
+          }
+          ''')
+          s=Path('project/BlitzWRMonitor/settings.gradle.kts')
+          t=s.read_text()
+          if 'include(":ppocr-sdk")' not in t:
+              t += '\\ninclude(":ppocr-sdk")\\n'
+              s.write_text(t)
+          PY
+          # Official PP-OCRv6 tiny ONNX models used by the Android SDK.
+          mkdir -p project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/det project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/rec
+          curl -fL --retry 3 https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/main/inference.onnx -o project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/det/inference.onnx
+          curl -fL --retry 3 https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/main/inference.onnx -o project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/rec/inference.onnx
+          curl -fL --retry 3 https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/main/inference.yml -o project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/rec/inference.yml
+          test -s project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/det/inference.onnx
+          test -s project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/rec/inference.onnx
+          test -s project/BlitzWRMonitor/ppocr-sdk/src/main/assets/models/rec/inference.yml
 
       - name: Package source for editing
         run: |
