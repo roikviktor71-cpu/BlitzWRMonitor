@@ -20,10 +20,11 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.Text
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.paddle.ocr.PaddleOCR
+import com.paddle.ocr.PaddleOCRConfig
+import com.paddle.ocr.EngineConfig
+import com.paddle.ocr.util.OpenCVUtils
+import kotlinx.coroutines.runBlocking
 
 class ScreenCaptureService : Service() {
 
@@ -72,9 +73,7 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private val recognizer by lazy {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    }
+    @Volatile private var paddleOcr: PaddleOCR? = null
 
     private lateinit var worker: HandlerThread
     private lateinit var handler: Handler
@@ -242,261 +241,156 @@ class ScreenCaptureService : Service() {
                         .putExtra(EXTRA_STATUS, "Кадр захоплено: " + captureWidth + "×" + captureHeight + ". Шукаю список команд…"))
                 }
 
-                // Two layouts are used by WoT Blitz:
-                // 1) loading roster centered vertically; 2) pre-battle countdown roster in the top corners.
-                // Coordinates are normalized to the captured frame, so resolution/density do not matter.
-                data class TeamCrop(val bitmap: Bitmap, val side: String, val layout: String)
-                fun crop(nx1: Float, ny1: Float, nx2: Float, ny2: Float, side: String, layout: String): TeamCrop {
-                    val x1 = (captureWidth * nx1).toInt().coerceIn(0, captureWidth - 1)
-                    val y1 = (captureHeight * ny1).toInt().coerceIn(0, captureHeight - 1)
-                    val x2 = (captureWidth * nx2).toInt().coerceIn(x1 + 1, captureWidth)
-                    val y2 = (captureHeight * ny2).toInt().coerceIn(y1 + 1, captureHeight)
-                    val part = Bitmap.createBitmap(bitmap, x1, y1, x2 - x1, y2 - y1)
-                    // Keep text near ML Kit's recommended native character size.
-                    // Loading roster glyphs are already ~16-20 px high; countdown
-                    // glyphs are smaller, so a modest 1.5x enlargement is sufficient.
-                    val scale = 1.5f
-                    val scaled = Bitmap.createScaledBitmap(
-                        part, (part.width * scale).toInt(), (part.height * scale).toInt(), true
-                    )
-                    part.recycle()
-                    return TeamCrop(scaled, side, layout)
+                // PaddleOCR PP-OCRv6: one full-frame detection pass. Detected
+                // text boxes are grouped into player rows by their actual geometry.
+                val frameBitmap = bitmap
+                val paddle = paddleOcr ?: synchronized(this@ScreenCaptureService) {
+                    paddleOcr ?: runBlocking {
+                        check(OpenCVUtils.init(this@ScreenCaptureService)) {
+                            "OpenCV native library failed to initialize"
+                        }
+                        PaddleOCR.create(
+                            context = this@ScreenCaptureService,
+                            config = PaddleOCRConfig(
+                                detThresh = 0.25f,
+                                detBoxThresh = 0.45f,
+                                recScoreThresh = 0.0f,
+                                recBatchSize = 4
+                            ),
+                            engineConfig = EngineConfig(numThreads = 4),
+                            detModelAssetPath = "models/det/inference.onnx",
+                            recModelAssetPath = "models/rec/inference.onnx",
+                            recConfigAssetPath = "models/rec/inference.yml"
+                        )
+                    }.also { paddleOcr = it }
                 }
-                val crops = listOf(
-                    // Loading roster is pinned to the TOP corners on the captured in-battle frame.
-                    // Nickname-only strips calibrated from the user's 2340x1080 screenshot.
-                    // Left and right strips exclude tank labels and the center of the screen.
-                    crop(0.055f, 0.000f, 0.195f, 0.290f, "L", "loading"),
-                    crop(0.820f, 0.000f, 0.975f, 0.290f, "R", "loading"),
-                    // Countdown screen: compact roster is pinned to the top left/right.
-                    crop(0.060f, 0.000f, 0.185f, 0.295f, "L", "countdown"),
-                    crop(0.905f, 0.000f, 0.985f, 0.295f, "R", "countdown")
-                )
-                // Full-frame OCR is a control sample for MediaProjection and crop alignment.
-                val fullFrame = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                bitmap.recycle()
 
-                val tasks = crops.map { recognizer.process(InputImage.fromBitmap(it.bitmap, 0)) } +
-                    recognizer.process(InputImage.fromBitmap(fullFrame, 0))
-                com.google.android.gms.tasks.Tasks.whenAllSuccess<Text>(tasks)
-                    .addOnSuccessListener { results ->
-                    val rowDiagnostics = mutableListOf<String>()
-                    // Full vehicle catalogue (English/Russian/Ukrainian aliases) is bundled
-                    // in the APK. It lets us split nickname, tank prefix and camouflage suffix.
-                    val knownTankNames = TankCatalog.names(this@ScreenCaptureService)
-                    val layoutScores = mutableMapOf("loading" to 0, "countdown" to 0)
-                    val frameVotes = mutableMapOf(
-                        "loadingL" to Array(7) { mutableMapOf<String, Int>() },
-                        "loadingR" to Array(7) { mutableMapOf<String, Int>() },
-                        "countdownL" to Array(7) { mutableMapOf<String, Int>() },
-                        "countdownR" to Array(7) { mutableMapOf<String, Int>() }
+                val ocrResult = runBlocking { paddle.recognize(frameBitmap) }
+                val captureWidth = frameBitmap.width.toFloat()
+                val captureHeight = frameBitmap.height.toFloat()
+                val knownTankNames = TankCatalog.names(this@ScreenCaptureService)
+
+                data class DetectedText(val x: Float, val y: Float, val text: String, val confidence: Float)
+                val detected = ocrResult.results.mapNotNull { item ->
+                    val pts = item.box.points
+                    if (pts.isEmpty() || item.text.isBlank()) null
+                    else DetectedText(
+                        x = pts.map { it.x }.average().toFloat() / captureWidth,
+                        y = pts.map { it.y }.average().toFloat() / captureHeight,
+                        text = item.text.trim(),
+                        confidence = item.confidence
                     )
+                }.filter { it.y in 0.0f..0.28f }
+                frameBitmap.recycle()
 
-                    fun addCropVotes(result: Text, cropInfo: TeamCrop) {
-                        val rowHeight = (cropInfo.bitmap.height.toFloat() / 7f)
-                        val key = cropInfo.layout + cropInfo.side
-                        val votes = frameVotes.getValue(key)
-                        for (line in result.textBlocks.flatMap { it.lines }) {
-                            val box = line.boundingBox ?: continue
-                            val row = (box.centerY() / rowHeight).toInt().coerceIn(0, 6)
-                            val raw = line.text.trim()
-                            // ML Kit exposes word-level boxes. On the countdown HUD, use
-                            // only the half of each team row where the nickname is drawn;
-                            // never choose a tank label from the opposite half of the line.
-                            val elements = line.elements
-                            val nicknameElements = if (cropInfo.layout == "countdown") {
-                                elements.filter { element ->
-                                    val elementBox = element.boundingBox
-                                    elementBox != null && if (cropInfo.side == "L") {
-                                        elementBox.centerX() <= cropInfo.bitmap.width * 0.58f
-                                    } else {
-                                        elementBox.centerX() >= cropInfo.bitmap.width * 0.42f
-                                    }
-                                }
-                            } else elements
-                            val nicknameText = nicknameElements.joinToString(" ") { it.text }
-                            val sourceText = if (nicknameText.isBlank()) raw else nicknameText
-                            val noClan = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(sourceText, " ")
-                            val tokens = Regex("[A-Za-z0-9_.-]{3,24}")
-                                .findAll(noClan).map { it.value }
-                                .filter { it.any(Char::isLetter) && it.uppercase() !in IGNORED }
-                                .filterNot { it.matches(Regex("(?i)^(M|T|IS|E|VK|AMX|Pz|Jg|WZ|Object|Obj|Type|Centurion|Sheridan|Elefant|Brawler)[0-9A-Za-z-]*$")) }
-                                .toList()
-                            // Loading crops are already the narrow nickname columns.
-                            // Countdown crops are additionally restricted by word position.
-                            // Prefer the full row parser: optional clan tag, nickname,
-                            // tank name and optional camouflage/cosmetic suffix. A multi-token
-                            // line that cannot be parsed safely is rejected rather than guessed.
-                            val parsedRow = NicknameRowParser.parse(raw, knownTankNames)
-                            // Never promote an arbitrary single word (tank label, HUD text,
-                            // or clan fragment) to a player nickname.
-                            val token = parsedRow?.nickname
-                            if (token != null) {
-                                val normalized = token.lowercase()
-                                votes[row][normalized] = (votes[row][normalized] ?: 0) + 1
-                                layoutScores[cropInfo.layout] = layoutScores.getValue(cropInfo.layout) + 1
-                                rowDiagnostics.add("${cropInfo.layout}-${cropInfo.side}${row + 1}: $raw => $token")
-                            } else if (raw.isNotBlank()) {
-                                rowDiagnostics.add("${cropInfo.layout}-${cropInfo.side}${row + 1}: $raw => skip")
-                            }
+                val leftFrame = Array(7) { mutableMapOf<String, Int>() }
+                val rightFrame = Array(7) { mutableMapOf<String, Int>() }
+                val diagnostics = mutableListOf<String>()
+
+                fun collectSide(side: String, minX: Float, maxX: Float,
+                                target: Array<MutableMap<String, Int>>) {
+                    val words = detected.filter { it.x in minX..maxX }
+                        .sortedWith(compareBy<DetectedText> { it.y }.thenBy { it.x })
+                    val rows = mutableListOf<MutableList<DetectedText>>()
+                    for (word in words) {
+                        val row = rows.firstOrNull { existing ->
+                            kotlin.math.abs(existing.map { it.y }.average().toFloat() - word.y) < 0.014f
                         }
+                        if (row == null) rows.add(mutableListOf(word)) else row.add(word)
                     }
-
-                    results.forEachIndexed { index, result ->
-                        if (index < crops.size) addCropVotes(result, crops[index])
-                    }
-                    val fullFrameText = results.last().text
-
-                    // Extract nicknames from the full frame using ML Kit word boxes.
-                    // This avoids fixed crop row assumptions and excludes adjacent tank labels.
-                    val fullLeft = Array(7) { mutableMapOf<String, Int>() }
-                    val fullRight = Array(7) { mutableMapOf<String, Int>() }
-                    val fullDiagnostics = mutableListOf<String>()
-                    // Reconstruct roster rows from ML Kit word boxes across a wide
-                    // team column. Do not assume one OCR Line equals one player row:
-                    // ML Kit may split the tank, nickname and clan tag into separate lines.
-                    fun addFullSide(side: String, minX: Float, maxX: Float, target: Array<MutableMap<String, Int>>) {
-                        data class Word(val y: Float, val x: Float, val text: String)
-                        val words = results.last().textBlocks.flatMap { it.lines }
-                            .flatMap { line -> line.elements.mapNotNull { element ->
-                                val b = element.boundingBox ?: return@mapNotNull null
-                                val x = b.centerX().toFloat() / captureWidth.toFloat()
-                                val y = b.centerY().toFloat() / captureHeight.toFloat()
-                                if (y !in 0.0f..0.30f || x < minX || x > maxX) null
-                                else Word(y, x, element.text.trim())
-                            } }
-                            .sortedWith(compareBy<Word> { it.y }.thenBy { it.x })
-
-                        val rows = mutableListOf<MutableList<Word>>()
-                        for (word in words) {
-                            val row = rows.firstOrNull { existing ->
-                                kotlin.math.abs(existing.map { it.y }.average().toFloat() - word.y) < 0.018f
-                            }
-                            if (row == null) rows.add(mutableListOf(word)) else row.add(word)
-                        }
-                        rows.sortBy { row -> row.map { it.y }.average() }
-                        rows.forEachIndexed { index, row ->
-                            val ordered = row.sortedBy { it.x }
-                            val rawRow = ordered.joinToString(" ") { it.text }
-                            val parsed = NicknameRowParser.parse(rawRow, knownTankNames)
-                            val nickname = parsed?.nickname ?: return@forEachIndexed
-                            if (!nickname.matches(NICK_PATTERN)) return@forEachIndexed
+                    rows.sortBy { row -> row.map { it.y }.average() }
+                    rows.take(7).forEachIndexed { index, row ->
+                        val raw = row.sortedBy { it.x }.joinToString(" ") { it.text }
+                        val parsed = NicknameRowParser.parse(raw, knownTankNames)
+                        val nickname = parsed?.nickname
+                        if (nickname != null && nickname.matches(NICK_PATTERN)) {
                             val key = nickname.lowercase()
-                            target[index.coerceIn(0, 6)][key] =
-                                (target[index.coerceIn(0, 6)][key] ?: 0) + 1
-                            fullDiagnostics.add("FULL-" + side + (index + 1) + ": " +
-                                rawRow.take(48) + " => " + nickname)
+                            target[index][key] = (target[index][key] ?: 0) + 1
+                            diagnostics.add("$side${index + 1}: $raw => $nickname")
+                        } else if (raw.isNotBlank()) {
+                            diagnostics.add("$side${index + 1}: $raw => skip")
                         }
                     }
-                    addFullSide("L", 0.045f, 0.315f, fullLeft)
-                    addFullSide("R", 0.685f, 0.985f, fullRight)
-                    val useFullFrame = fullLeft.count { it.isNotEmpty() } >= 4 && fullRight.count { it.isNotEmpty() } >= 4
-                    val selectedLayout = if (layoutScores.getValue("countdown") > layoutScores.getValue("loading"))
-                        "countdown" else "loading"
-                    val leftFrame = if (useFullFrame) fullLeft else frameVotes.getValue(selectedLayout + "L")
-                    val rightFrame = if (useFullFrame) fullRight else frameVotes.getValue(selectedLayout + "R")
-
-                    // A fresh 8+ row roster after a completed battle means a new match.
-                    // Keep the projection alive between battles instead of permanently
-                    // disabling OCR after the first result.
-                    val leftVisibleRows = leftFrame.count { it.isNotEmpty() }
-                    val rightVisibleRows = rightFrame.count { it.isNotEmpty() }
-                    val visibleRosterRows = leftVisibleRows + rightVisibleRows
-                    // A real 7v7 roster has repeated, aligned rows on BOTH sides.
-                    // Never treat isolated HUD labels, tank names or battle text as a roster.
-                    val rosterGeometryValid = leftVisibleRows >= 5 && rightVisibleRows >= 5
-                    fun frameFingerprint(rows: Array<MutableMap<String, Int>>): String =
-                        rows.map { row -> row.maxByOrNull { it.value }?.key ?: "_" }
-                            .joinToString(",")
-                    val currentFingerprint = frameFingerprint(leftFrame) + "|" +
-                        frameFingerprint(rightFrame)
-                    // Do not mistake the still-visible roster from the same battle
-                    // for a new match. Rearm only after a different full roster appears.
-                    if (rosterCaptured && rosterGeometryValid &&
-                        currentFingerprint != lastCapturedRosterFingerprint) {
-                        rosterCaptured = false
-                        firstRosterHitAt = 0L
-                        leftVotes.forEach { it.clear() }
-                        rightVotes.forEach { it.clear() }
-                        leftCollectedNames.clear()
-                        rightCollectedNames.clear()
-                        sendBroadcast(Intent(ACTION_OCR_NEW_ROSTER).setPackage(packageName))
-                    }
-
-                    fun mergeFrameVotes(source: Array<MutableMap<String, Int>>, target: Array<MutableMap<String, Int>>) {
-                        source.forEachIndexed { row, values ->
-                            values.forEach { (name, count) -> target[row][name] = (target[row][name] ?: 0) + count }
-                        }
-                    }
-                    if (!rosterCaptured && rosterGeometryValid) {
-                        mergeFrameVotes(leftFrame, leftVotes)
-                        mergeFrameVotes(rightFrame, rightVotes)
-                    }
-
-                    fun stable(votes: Array<MutableMap<String, Int>>): List<String> =
-                        votes.mapNotNull { row ->
-                            row.entries.filter { it.value >= 2 }.maxByOrNull { it.value }?.key
-                        }
-
-                    val leftNames = stable(leftVotes)
-                    val rightNames = stable(rightVotes)
-                    val frameNow = android.os.SystemClock.elapsedRealtime()
-                    if (frameNow - lastDiagnosticAt >= 500L) {
-                        lastDiagnosticAt = frameNow
-                        val status = buildString {
-                            append("OCR " + (if (useFullFrame) "FULL" else selectedLayout) + ": L ${leftNames.size}/7, R ${rightNames.size}/7\n")
-                            append("Кадр: ${captureWidth}x${captureHeight}; loading=${layoutScores.getValue("loading")}, countdown=${layoutScores.getValue("countdown")}\n")
-                            val rawLeftIndex = if (selectedLayout == "loading") 0 else 2
-                            val rawRightIndex = if (selectedLayout == "loading") 1 else 3
-                            append("RAW L: ").append(results[rawLeftIndex].text.take(110).replace('\n', ' ')).append("\n")
-                            append("RAW R: ").append(results[rawRightIndex].text.take(110).replace('\n', ' ')).append("\n")
-                            append("FULL: ").append(fullFrameText.take(180).replace('\n', ' ')).append("\n")
-                            append("Зібрано: ${leftNames.size + rightNames.size}/14\n")
-                            append("FULL-ROWS:\n")
-                            append(fullDiagnostics.take(14).joinToString("\n"))
-                            append("\nCROP-ROWS:\n")
-                            append(rowDiagnostics.take(6).joinToString("\n"))
-                        }
-                        sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
-                            .putExtra(EXTRA_STATUS, status))
-                    }
-
-                    leftCollectedNames.clear()
-                    leftCollectedNames.addAll(leftNames.take(7))
-                    rightCollectedNames.clear()
-                    rightCollectedNames.addAll(rightNames.take(7))
-                    val total = leftCollectedNames.size + rightCollectedNames.size
-                    val bothTeamsPresent = leftCollectedNames.size >= 5 && rightCollectedNames.size >= 5
-                    if (bothTeamsPresent && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
-                    if (!bothTeamsPresent) firstRosterHitAt = 0L
-                    val elapsed = if (firstRosterHitAt == 0L) 0L else frameNow - firstRosterHitAt
-                    if (!rosterCaptured && bothTeamsPresent && total >= 10 &&
-                        (total >= 12 || elapsed >= 1500L)) {
-                        lastCapturedRosterFingerprint = frameFingerprint(leftFrame) + "|" +
-                            frameFingerprint(rightFrame)
-                        rosterCaptured = true
-                        val snapshot = (leftCollectedNames.toList() + rightCollectedNames.toList())
-                            .distinctBy { it.lowercase() }.take(14)
-                        sendBroadcast(Intent(ACTION_OCR_RESULT).setPackage(packageName)
-                            .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
-                    }
-                }.addOnFailureListener {
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (now - lastDiagnosticAt >= 500L) {
-                        lastDiagnosticAt = now
-                        sendBroadcast(Intent(ACTION_OCR_STATUS)
-                            .setPackage(packageName)
-                            .putExtra(EXTRA_STATUS, "Помилка OCR: не вдалося прочитати колонки"))
-                    }
-                }.addOnCompleteListener {
-                    crops.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
-                    if (!fullFrame.isRecycled) fullFrame.recycle()
-                    processing = false
                 }
 
-            } catch (_: Exception) {
-                processing = false
+                collectSide("L", 0.035f, 0.34f, leftFrame)
+                collectSide("R", 0.66f, 0.985f, rightFrame)
+
+                fun mergeFrameVotes(source: Array<MutableMap<String, Int>>,
+                                    target: Array<MutableMap<String, Int>>) {
+                    source.forEachIndexed { row, values ->
+                        values.forEach { (name, count) ->
+                            target[row][name] = (target[row][name] ?: 0) + count
+                        }
+                    }
+                }
+                val leftVisibleRows = leftFrame.count { it.isNotEmpty() }
+                val rightVisibleRows = rightFrame.count { it.isNotEmpty() }
+                val rosterGeometryValid = leftVisibleRows >= 5 && rightVisibleRows >= 5
+                fun frameFingerprint(rows: Array<MutableMap<String, Int>>): String =
+                    rows.map { row -> row.maxByOrNull { it.value }?.key ?: "_" }.joinToString(",")
+
+                val currentFingerprint = frameFingerprint(leftFrame) + "|" + frameFingerprint(rightFrame)
+                if (rosterCaptured && rosterGeometryValid && currentFingerprint != lastCapturedRosterFingerprint) {
+                    rosterCaptured = false
+                    firstRosterHitAt = 0L
+                    leftVotes.forEach { it.clear() }
+                    rightVotes.forEach { it.clear() }
+                    leftCollectedNames.clear()
+                    rightCollectedNames.clear()
+                    sendBroadcast(Intent(ACTION_OCR_NEW_ROSTER).setPackage(packageName))
+                }
+                if (!rosterCaptured && rosterGeometryValid) {
+                    mergeFrameVotes(leftFrame, leftVotes)
+                    mergeFrameVotes(rightFrame, rightVotes)
+                }
+                fun stable(votes: Array<MutableMap<String, Int>>): List<String> =
+                    votes.mapNotNull { row ->
+                        row.entries.filter { it.value >= 2 }.maxByOrNull { it.value }?.key
+                    }
+                val leftNames = stable(leftVotes)
+                val rightNames = stable(rightVotes)
+                val frameNow = android.os.SystemClock.elapsedRealtime()
+                if (frameNow - lastDiagnosticAt >= 700L) {
+                    lastDiagnosticAt = frameNow
+                    val status = buildString {
+                        append("PaddleOCR PP-OCRv6: L ${leftNames.size}/7, R ${rightNames.size}/7\\n")
+                        append("Кадр: ${captureWidth.toInt()}x${captureHeight.toInt()}; ")
+                        append("детекций=${ocrResult.lineCount}; время=${ocrResult.totalTimeMs}ms\\n")
+                        append("RAW: ").append(ocrResult.results.take(20).joinToString(" | ") { it.text }.take(220)).append("\\n")
+                        append("Строки команд:\\n")
+                        append(diagnostics.take(14).joinToString("\\n"))
+                    }
+                    sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
+                        .putExtra(EXTRA_STATUS, status))
+                }
+
+                leftCollectedNames.clear()
+                leftCollectedNames.addAll(leftNames.take(7))
+                rightCollectedNames.clear()
+                rightCollectedNames.addAll(rightNames.take(7))
+                val total = leftCollectedNames.size + rightCollectedNames.size
+                val bothTeamsPresent = leftCollectedNames.size >= 5 && rightCollectedNames.size >= 5
+                if (bothTeamsPresent && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
+                if (!bothTeamsPresent) firstRosterHitAt = 0L
+                val elapsed = if (firstRosterHitAt == 0L) 0L else frameNow - firstRosterHitAt
+                if (!rosterCaptured && bothTeamsPresent && total >= 10 && (total >= 12 || elapsed >= 1500L)) {
+                    lastCapturedRosterFingerprint = frameFingerprint(leftFrame) + "|" + frameFingerprint(rightFrame)
+                    rosterCaptured = true
+                    val snapshot = (leftCollectedNames.toList() + rightCollectedNames.toList())
+                        .distinctBy { it.lowercase() }.take(14)
+                    sendBroadcast(Intent(ACTION_OCR_RESULT).setPackage(packageName)
+                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
+                }
+            } catch (e: Exception) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastDiagnosticAt >= 1000L) {
+                    lastDiagnosticAt = now
+                    sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
+                        .putExtra(EXTRA_STATUS, "PaddleOCR error: ${e.javaClass.simpleName}: ${e.message}"))
+                }
             } finally {
+                processing = false
                 image.close()
             }
 
@@ -549,7 +443,7 @@ class ScreenCaptureService : Service() {
         virtualDisplay?.release()
         reader?.close()
         projection?.stop()
-        recognizer.close()
+        paddleOcr?.let { ocr -> runBlocking { ocr.release() } }
         worker.quitSafely()
         super.onDestroy()
     }
