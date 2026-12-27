@@ -116,7 +116,7 @@ private fun BlitzStatsApp() {
                                             } catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
                                             finally { loading = false }
                                         }
-                                    }, Modifier.fillMaxWidth()) { Text(if (loading) "ЗАГРУЗКА…" else "ДОБАВИТЬ В СПИСОК") }
+                                    }, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "ЗАГРУЗКА…" else "ДОБАВИТЬ В СПИСОК") }
                                     error?.let { Text(it, color = red, fontSize = 12.sp) }
                                 }
                             }
@@ -168,14 +168,14 @@ private fun BlitzStatsApp() {
                                                 } catch (e: Exception) { error = e.message ?: "Не удалось начать сессию" }
                                                 finally { loading = false }
                                             }
-                                        }, Modifier.fillMaxWidth()) { Text("НАЧАТЬ СЕССИЮ") }
+                                        }, modifier = Modifier.fillMaxWidth()) { Text("НАЧАТЬ СЕССИЮ") }
                                     } else {
                                         Button(onClick = {
                                             val a = baseline!!; val b = latest ?: a
                                             val record = SessionRecord(a.nickname, (b.battles-a.battles).coerceAtLeast(0), (b.wins-a.wins).coerceAtLeast(0), (b.losses-a.losses).coerceAtLeast(0), (b.damage-a.damage).coerceAtLeast(0), (b.xp-a.xp).coerceAtLeast(0), startedAt)
                                             history = listOf(record) + history
                                             baseline = null; latest = null; sessionActive = false
-                                        }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = red)) { Text("ЗАВЕРШИТЬ СЕССИЮ") }
+                                        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = red)) { Text("ЗАВЕРШИТЬ СЕССИЮ") }
                                     }
                                     error?.let { Text(it, color = red, fontSize = 12.sp) }
                                 }
