@@ -328,7 +328,9 @@ class ScreenCaptureService : Service() {
                             // tank name and optional camouflage/cosmetic suffix. A multi-token
                             // line that cannot be parsed safely is rejected rather than guessed.
                             val parsedRow = NicknameRowParser.parse(raw, knownTankNames)
-                            val token = parsedRow?.nickname ?: tokens.singleOrNull()
+                            // Never promote an arbitrary single word (tank label, HUD text,
+                            // or clan fragment) to a player nickname.
+                            val token = parsedRow?.nickname
                             if (token != null) {
                                 val normalized = token.lowercase()
                                 votes[row][normalized] = (votes[row][normalized] ?: 0) + 1
@@ -350,41 +352,44 @@ class ScreenCaptureService : Service() {
                     val fullLeft = Array(7) { mutableMapOf<String, Int>() }
                     val fullRight = Array(7) { mutableMapOf<String, Int>() }
                     val fullDiagnostics = mutableListOf<String>()
+                    // Reconstruct roster rows from ML Kit word boxes across a wide
+                    // team column. Do not assume one OCR Line equals one player row:
+                    // ML Kit may split the tank, nickname and clan tag into separate lines.
                     fun addFullSide(side: String, minX: Float, maxX: Float, target: Array<MutableMap<String, Int>>) {
-                        val candidates = results.last().textBlocks.flatMap { it.lines }.mapNotNull { line ->
-                            val lineBox = line.boundingBox ?: return@mapNotNull null
-                            val cy = lineBox.centerY().toFloat() / captureHeight.toFloat()
-                            if (cy < 0f || cy > 0.30f) return@mapNotNull null
-                            val words = line.elements.filter { element ->
-                                val b = element.boundingBox ?: return@filter false
+                        data class Word(val y: Float, val x: Float, val text: String)
+                        val words = results.last().textBlocks.flatMap { it.lines }
+                            .flatMap { line -> line.elements.mapNotNull { element ->
+                                val b = element.boundingBox ?: return@mapNotNull null
                                 val x = b.centerX().toFloat() / captureWidth.toFloat()
-                                x >= minX && x <= maxX
+                                val y = b.centerY().toFloat() / captureHeight.toFloat()
+                                if (y !in 0.0f..0.30f || x < minX || x > maxX) null
+                                else Word(y, x, element.text.trim())
+                            } }
+                            .sortedWith(compareBy<Word> { it.y }.thenBy { it.x })
+
+                        val rows = mutableListOf<MutableList<Word>>()
+                        for (word in words) {
+                            val row = rows.firstOrNull { existing ->
+                                kotlin.math.abs(existing.map { it.y }.average().toFloat() - word.y) < 0.018f
                             }
-                            if (words.isEmpty()) return@mapNotNull null
-                            val text = words.joinToString("") { it.text }.replace(Regex("\\s+"), "")
-                            val cleaned = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(text, "")
-                                .trim('[', ']', '(', ')', '.', ':', ';', ',', '|')
-                            if (cleaned.length !in 3..24 ||
-                                !cleaned.matches(Regex("^[A-Za-z0-9_.-]{3,24}$")) ||
-                                cleaned.none { it.isLetter() } || cleaned.uppercase() in IGNORED)
-                                return@mapNotNull null
-                            Triple(cy, cleaned, line.text)
-                        }.sortedBy { it.first }
-                        val rowCenters = mutableListOf<Float>()
-                        for (item in candidates) {
-                            if (rowCenters.none { kotlin.math.abs(it - item.first) < 0.018f }) rowCenters.add(item.first)
+                            if (row == null) rows.add(mutableListOf(word)) else row.add(word)
                         }
-                        rowCenters.sort()
-                        for (item in candidates) {
-                            val row = rowCenters.indices.minByOrNull { kotlin.math.abs(rowCenters[it] - item.first) } ?: continue
-                            val index = row.coerceIn(0, 6)
-                            val name = item.second.lowercase()
-                            target[index][name] = (target[index][name] ?: 0) + 1
-                            fullDiagnostics.add("FULL-" + side + (index + 1) + ": " + item.third.take(34) + " => " + item.second)
+                        rows.sortBy { row -> row.map { it.y }.average() }
+                        rows.forEachIndexed { index, row ->
+                            val ordered = row.sortedBy { it.x }
+                            val rawRow = ordered.joinToString(" ") { it.text }
+                            val parsed = NicknameRowParser.parse(rawRow, knownTankNames)
+                            val nickname = parsed?.nickname ?: return@forEachIndexed
+                            if (!nickname.matches(NICK_PATTERN)) return@forEachIndexed
+                            val key = nickname.lowercase()
+                            target[index.coerceIn(0, 6)][key] =
+                                (target[index.coerceIn(0, 6)][key] ?: 0) + 1
+                            fullDiagnostics.add("FULL-" + side + (index + 1) + ": " +
+                                rawRow.take(48) + " => " + nickname)
                         }
                     }
-                    addFullSide("L", 0.070f, 0.172f, fullLeft)
-                    addFullSide("R", 0.875f, 0.975f, fullRight)
+                    addFullSide("L", 0.045f, 0.315f, fullLeft)
+                    addFullSide("R", 0.685f, 0.985f, fullRight)
                     val useFullFrame = fullLeft.count { it.isNotEmpty() } >= 4 && fullRight.count { it.isNotEmpty() } >= 4
                     val selectedLayout = if (layoutScores.getValue("countdown") > layoutScores.getValue("loading"))
                         "countdown" else "loading"
