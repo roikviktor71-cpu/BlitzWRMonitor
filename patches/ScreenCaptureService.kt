@@ -440,7 +440,7 @@ class ScreenCaptureService : Service() {
                             val rawRightIndex = if (selectedLayout == "loading") 1 else 3
                             append("RAW L: ").append(results[rawLeftIndex].text.take(110).replace('\n', ' ')).append("\n")
                             append("RAW R: ").append(results[rawRightIndex].text.take(110).replace('\n', ' ')).append("\n")
-                            append("FULL: ").append(fullFrameText.take(180).replace('\\n', ' ')).append("\\n")
+                            append("FULL: ").append(fullFrameText.take(180).replace('\n', ' ')).append("\n")
                             append("Зібрано: ${leftNames.size + rightNames.size}/14\n")
                             append(rowDiagnostics.take(10).joinToString("\n"))
                         }
