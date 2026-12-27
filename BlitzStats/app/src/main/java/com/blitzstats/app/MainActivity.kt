@@ -110,7 +110,7 @@ private fun BlitzStatsApp() {
                         Text("PLAYER ANALYTICS  /  EU", color = red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val avatarBitmap = remember(avatarUri) { avatarUri?.let { try { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } catch (_: Exception) { null } }
+                        val avatarBitmap = remember(avatarUri) { avatarUri?.let { try { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } catch (_: Exception) { null } } }
                         if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = "Аватар приложения", modifier = Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                         else Surface(modifier = Modifier.size(42.dp).clip(CircleShape), color = panel) { Box(contentAlignment = Alignment.Center) { Text("＋", color = fg, fontSize = 22.sp) } }
                         TextButton(onClick = { avatarPicker.launch(arrayOf("image/*")) }) { Text("АВАТАР", color = fg) }
