@@ -281,6 +281,9 @@ class ScreenCaptureService : Service() {
                 com.google.android.gms.tasks.Tasks.whenAllSuccess<Text>(tasks)
                     .addOnSuccessListener { results ->
                     val rowDiagnostics = mutableListOf<String>()
+                    // Full vehicle catalogue (English/Russian/Ukrainian aliases) is bundled
+                    // in the APK. It lets us split nickname, tank prefix and camouflage suffix.
+                    val knownTankNames = TankCatalog.names(this@ScreenCaptureService)
                     val layoutScores = mutableMapOf("loading" to 0, "countdown" to 0)
                     val frameVotes = mutableMapOf(
                         "loadingL" to Array(7) { mutableMapOf<String, Int>() },
@@ -321,9 +324,11 @@ class ScreenCaptureService : Service() {
                                 .toList()
                             // Loading crops are already the narrow nickname columns.
                             // Countdown crops are additionally restricted by word position.
-                            val token = tokens.singleOrNull()
-                                ?: if (cropInfo.layout == "countdown" && cropInfo.side == "R")
-                                    tokens.lastOrNull() else tokens.firstOrNull()
+                            // Prefer the full row parser: optional clan tag, nickname,
+                            // tank name and optional camouflage/cosmetic suffix. A multi-token
+                            // line that cannot be parsed safely is rejected rather than guessed.
+                            val parsedRow = NicknameRowParser.parse(raw, knownTankNames)
+                            val token = parsedRow?.nickname ?: tokens.singleOrNull()
                             if (token != null) {
                                 val normalized = token.lowercase()
                                 votes[row][normalized] = (votes[row][normalized] ?: 0) + 1
