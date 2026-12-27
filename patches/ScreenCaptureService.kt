@@ -266,8 +266,8 @@ class ScreenCaptureService : Service() {
                     // Loading roster is pinned to the TOP corners on the captured in-battle frame.
                     // Nickname-only strips calibrated from the user's 2340x1080 screenshot.
                     // Left and right strips exclude tank labels and the center of the screen.
-                    crop(0.060f, 0.000f, 0.185f, 0.285f, "L", "loading"),
-                    crop(0.885f, 0.000f, 0.975f, 0.285f, "R", "loading"),
+                    crop(0.055f, 0.000f, 0.195f, 0.290f, "L", "loading"),
+                    crop(0.820f, 0.000f, 0.975f, 0.290f, "R", "loading"),
                     // Countdown screen: compact roster is pinned to the top left/right.
                     crop(0.060f, 0.000f, 0.185f, 0.295f, "L", "countdown"),
                     crop(0.905f, 0.000f, 0.985f, 0.295f, "R", "countdown")
