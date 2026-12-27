@@ -312,46 +312,26 @@ class ScreenCaptureService : Service() {
                 collectSide("L", 0.105f, 0.365f, leftFrame)
                 collectSide("R", 0.720f, 0.935f, rightFrame)
 
-                fun mergeFrameVotes(source: Array<MutableMap<String, Int>>,
-                                    target: Array<MutableMap<String, Int>>) {
-                    source.forEachIndexed { row, values ->
-                        values.forEach { (name, count) ->
-                            target[row][name] = (target[row][name] ?: 0) + count
-                        }
-                    }
-                }
+                // A candidate frame is the snapshot for this battle. Do not accumulate
+                // nicknames across unrelated menu/HUD frames: accept only one frame that
+                // contains at least five independently recognized player rows on BOTH sides.
                 val leftVisibleRows = leftFrame.count { it.isNotEmpty() }
                 val rightVisibleRows = rightFrame.count { it.isNotEmpty() }
                 val rosterGeometryValid = leftVisibleRows >= 5 && rightVisibleRows >= 5
-                fun frameFingerprint(rows: Array<MutableMap<String, Int>>): String =
-                    rows.map { row -> row.maxByOrNull { it.value }?.key ?: "_" }.joinToString(",")
-
-                val currentFingerprint = frameFingerprint(leftFrame) + "|" + frameFingerprint(rightFrame)
-                if (rosterCaptured && rosterGeometryValid && currentFingerprint != lastCapturedRosterFingerprint) {
-                    rosterCaptured = false
-                    firstRosterHitAt = 0L
-                    leftVotes.forEach { it.clear() }
-                    rightVotes.forEach { it.clear() }
-                    leftCollectedNames.clear()
-                    rightCollectedNames.clear()
-                    sendBroadcast(Intent(ACTION_OCR_NEW_ROSTER).setPackage(packageName))
-                }
-                if (!rosterCaptured && rosterGeometryValid) {
-                    mergeFrameVotes(leftFrame, leftVotes)
-                    mergeFrameVotes(rightFrame, rightVotes)
-                }
-                fun stable(votes: Array<MutableMap<String, Int>>): List<String> =
-                    votes.mapNotNull { row ->
-                        row.entries.filter { it.value >= 2 }.maxByOrNull { it.value }?.key
-                    }
-                val leftNames = stable(leftVotes)
-                val rightNames = stable(rightVotes)
                 val frameNow = android.os.SystemClock.elapsedRealtime()
+
+                val leftSnapshot = leftFrame.mapNotNull { row ->
+                    row.maxByOrNull { it.value }?.key
+                }.take(7)
+                val rightSnapshot = rightFrame.mapNotNull { row ->
+                    row.maxByOrNull { it.value }?.key
+                }.take(7)
+
                 if (frameNow - lastDiagnosticAt >= 700L) {
                     lastDiagnosticAt = frameNow
                     val status = buildString {
-                        append("PaddleOCR PP-OCRv6: L ${leftNames.size}/7, R ${rightNames.size}/7\\n")
-                        append("Экран команд: ${if (rosterScreenDetected) "ДА" else "нет"}; ")
+                        append("PaddleOCR PP-OCRv6: L ${leftSnapshot.size}/7, R ${rightSnapshot.size}/7\\n")
+                        append("Экран команд: ${if (rosterGeometryValid) "кандидат" else "ожидание"}; ")
                         append("Кадр: ${normalizedWidth.toInt()}x${normalizedHeight.toInt()}; ")
                         append("детекций=${ocrResult.lineCount}; время=${ocrResult.totalTimeMs}ms\\n")
                         append("RAW: ").append(ocrResult.results.take(20).joinToString(" | ") { it.text }.take(220)).append("\\n")
@@ -362,22 +342,24 @@ class ScreenCaptureService : Service() {
                         .putExtra(EXTRA_STATUS, status))
                 }
 
-                leftCollectedNames.clear()
-                leftCollectedNames.addAll(leftNames.take(7))
-                rightCollectedNames.clear()
-                rightCollectedNames.addAll(rightNames.take(7))
-                val total = leftCollectedNames.size + rightCollectedNames.size
-                val bothTeamsPresent = leftCollectedNames.size >= 5 && rightCollectedNames.size >= 5
-                if (bothTeamsPresent && firstRosterHitAt == 0L) firstRosterHitAt = frameNow
-                if (!bothTeamsPresent) firstRosterHitAt = 0L
-                val elapsed = if (firstRosterHitAt == 0L) 0L else frameNow - firstRosterHitAt
-                if (!rosterCaptured && bothTeamsPresent && total >= 10 && (total >= 12 || elapsed >= 1500L)) {
-                    lastCapturedRosterFingerprint = frameFingerprint(leftFrame) + "|" + frameFingerprint(rightFrame)
-                    rosterCaptured = true
-                    val snapshot = (leftCollectedNames.toList() + rightCollectedNames.toList())
-                        .distinctBy { it.lowercase() }.take(14)
-                    sendBroadcast(Intent(ACTION_OCR_RESULT).setPackage(packageName)
-                        .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
+                if (!rosterCaptured && rosterGeometryValid) {
+                    // Freeze this exact frame's roster. Subsequent frames are not merged
+                    // into the captured player list.
+                    val snapshot = (leftSnapshot + rightSnapshot)
+                        .distinctBy { it.lowercase() }
+                        .take(14)
+                    if (snapshot.size >= 10) {
+                        rosterCaptured = true
+                        lastCapturedRosterFingerprint = (leftSnapshot + rightSnapshot).joinToString("|")
+                        leftCollectedNames.clear()
+                        leftCollectedNames.addAll(leftSnapshot)
+                        rightCollectedNames.clear()
+                        rightCollectedNames.addAll(rightSnapshot)
+                        sendBroadcast(Intent(ACTION_OCR_RESULT).setPackage(packageName)
+                            .putStringArrayListExtra(EXTRA_NAMES, ArrayList(snapshot)))
+                        sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
+                            .putExtra(EXTRA_STATUS, "Снимок экрана команд зафиксирован: ${snapshot.size}/14 игроков. Обработка завершена для этого боя."))
+                    }
                 }
             } catch (e: Exception) {
                 val now = android.os.SystemClock.elapsedRealtime()
