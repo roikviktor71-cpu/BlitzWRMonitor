@@ -259,7 +259,7 @@ class ScreenCaptureService : Service() {
                         text = item.text.trim(),
                         confidence = item.confidence
                     )
-                }.filter { it.y in 0.0f..0.28f }
+                }.filter { it.y in 0.0f..0.30f }
                 frameBitmap.recycle()
 
                 val leftFrame = Array(7) { mutableMapOf<String, Int>() }
@@ -273,7 +273,7 @@ class ScreenCaptureService : Service() {
                     val rows = mutableListOf<MutableList<DetectedText>>()
                     for (word in words) {
                         val row = rows.firstOrNull { existing ->
-                            kotlin.math.abs(existing.map { it.y }.average().toFloat() - word.y) < 0.014f
+                            kotlin.math.abs(existing.map { it.y }.average().toFloat() - word.y) < 0.020f
                         }
                         if (row == null) rows.add(mutableListOf(word)) else row.add(word)
                     }
@@ -292,8 +292,10 @@ class ScreenCaptureService : Service() {
                     }
                 }
 
-                collectSide("L", 0.035f, 0.34f, leftFrame)
-                collectSide("R", 0.66f, 0.985f, rightFrame)
+                // Match the roster columns in the S22+ landscape capture: keep the
+                // centre minimap, countdown, and battle HUD out of OCR grouping.
+                collectSide("L", 0.030f, 0.300f, leftFrame)
+                collectSide("R", 0.720f, 0.995f, rightFrame)
 
                 fun mergeFrameVotes(source: Array<MutableMap<String, Int>>,
                                     target: Array<MutableMap<String, Int>>) {
