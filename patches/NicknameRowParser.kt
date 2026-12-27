@@ -31,11 +31,10 @@ object NicknameRowParser {
         var line = rawLine.trim().replace(Regex("\\s+"), " ")
         if (line.isBlank()) return null
 
-        val clanMatch = clanAtStart.find(line)
-        val clan = clanMatch?.groupValues?.getOrNull(1)
-        if (clanMatch != null) {
-            line = line.substring(clanMatch.range.last + 1).trim()
-        }
+        // Clan tags may be at either edge depending on which team column is read.
+        val clanMatches = Regex("\\[([^\\]]{1,20})]").findAll(line).toList()
+        val clan = clanMatches.firstOrNull()?.groupValues?.getOrNull(1)
+        line = Regex("\\[[^\\]]{1,20}]").replace(line, " ").trim()
 
         val rowWords = words(line)
         if (rowWords.size < 2) return null
@@ -47,31 +46,32 @@ object NicknameRowParser {
             if (tankWords.isEmpty()) return@mapNotNull null
             Triple(displayName, tankWords, tankWords.size)
         }.distinctBy { it.first.lowercase(Locale.ROOT) }
-            .sortedWith(
-                compareByDescending<Triple<String, List<String>, Int>> { it.third }
-                    .thenByDescending { it.first.length }
-            )
+            .sortedWith(compareByDescending<Triple<String, List<String>, Int>> { it.third }
+                .thenByDescending { it.first.length })
 
-        // Find the earliest point at which a known tank name begins.
-        // This naturally makes everything before it the nickname, and ignores
-        // every suffix after the tank (camouflage labels, decorations, etc.).
-        for (tankStart in 1 until rowWords.size) {
-            val nickname = rowWords.take(tankStart).joinToString("")
-            if (!nickname.matches(nicknamePattern) || nickname.none(Char::isLetter)) continue
-
-            val tail = rowWords.drop(tankStart)
+        // Team columns are mirrored: left rows commonly read nickname -> tank,
+        // right rows commonly read tank -> nickname. Support both layouts.
+        for (tankStart in rowWords.indices) {
             val match = catalog.firstOrNull { (_, tankWords, _) ->
-                tail.size >= tankWords.size &&
-                    tankWords.indices.all { i ->
-                        tail[i].equals(tankWords[i], ignoreCase = true)
-                    }
+                tankStart + tankWords.size <= rowWords.size &&
+                    tankWords.indices.all { i -> rowWords[tankStart + i].equals(tankWords[i], true) }
             } ?: continue
 
-            return ParsedRow(
-                nickname = nickname,
-                clanTag = clan,
-                tankName = match.first
-            )
+            val before = rowWords.take(tankStart)
+            val after = rowWords.drop(tankStart + match.second.size)
+            val candidateTokens = if (before.isNotEmpty()) before else after
+            if (candidateTokens.isEmpty()) continue
+
+            // Remove trailing camouflage/cosmetic words by accepting a valid
+            // player-name token only, never the tank or its suffix.
+            val nickname = if (before.isNotEmpty()) {
+                before.joinToString("")
+            } else {
+                candidateTokens.firstOrNull { it.matches(nicknamePattern) } ?: ""
+            }
+            if (!nickname.matches(nicknamePattern) || nickname.none(Char::isLetter)) continue
+
+            return ParsedRow(nickname, clan, match.first)
         }
         return null
     }
