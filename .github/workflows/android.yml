@@ -25,6 +25,10 @@ jobs:
           cp patches/OverlayService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/OverlayService.kt
           cp patches/MainActivity.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/MainActivity.kt
           cp patches/NicknameRowParser.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/NicknameRowParser.kt
+          cp patches/TankCatalog.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/TankCatalog.kt
+          mkdir -p project/BlitzWRMonitor/app/src/main/assets
+          curl -fL --retry 3 https://www.blitzstars.com/bs-tankopedia.json -o project/BlitzWRMonitor/app/src/main/assets/tankopedia.json
+          python -c "import json; d=json.load(open('project/BlitzWRMonitor/app/src/main/assets/tankopedia.json')); assert d.get('status') == 'ok' and len(d.get('data', {})) >= 600; print('Tank catalogue entries:', len(d['data']))"
 
       - name: Package source for editing
         run: |
