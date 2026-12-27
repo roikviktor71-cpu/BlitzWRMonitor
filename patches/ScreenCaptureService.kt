@@ -442,7 +442,10 @@ class ScreenCaptureService : Service() {
                             append("RAW R: ").append(results[rawRightIndex].text.take(110).replace('\n', ' ')).append("\n")
                             append("FULL: ").append(fullFrameText.take(180).replace('\n', ' ')).append("\n")
                             append("Зібрано: ${leftNames.size + rightNames.size}/14\n")
-                            append(rowDiagnostics.take(10).joinToString("\n"))
+                            append("FULL-ROWS:\n")
+                            append(fullDiagnostics.take(14).joinToString("\n"))
+                            append("\nCROP-ROWS:\n")
+                            append(rowDiagnostics.take(6).joinToString("\n"))
                         }
                         sendBroadcast(Intent(ACTION_OCR_STATUS).setPackage(packageName)
                             .putExtra(EXTRA_STATUS, status))
