@@ -132,28 +132,7 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    
-    private fun extractNickname(result: Text): String? {
-    val ignored = IGNORED + setOf(
-        "PING", "FPS", "API", "OCR", "SEARCH", "INVALID", "ACCOUNT",
-        "STATISTICS", "MONITOR", "BLITZWR", "EUROPE", "EU", "ATTACK",
-        "READY", "PLAYER", "TBT", "M103", "T92E1"
-    )
-    val clanTag = Regex("\\[[A-Za-z0-9_-]{1,12}\\]")
-    val valid = Regex("^[A-Za-z0-9_.-]{3,24}$")
 
-    // Each input bitmap is one roster row and only the nickname column.
-    // Prefer a complete token, not arbitrary fragments from a whole-screen OCR pass.
-    val candidates = result.textBlocks.flatMap { it.lines }
-        .map { it.text.trim().replace(Regex("\\s+"), "") }
-        .map { clanTag.replace(it, "") }
-        .map { it.trim('[', ']', '(', ')', '.', ':', ';', ',', '|') }
-        .filter { it.length in 3..24 && it.matches(valid) }
-        .filter { it.any(Char::isLetter) && it.uppercase() !in ignored }
-        .distinctBy { it.lowercase() }
-
-    return candidates.maxByOrNull { it.length }
-}
 
     private fun startCapture() {
         val metrics = DisplayMetrics()
@@ -266,8 +245,8 @@ class ScreenCaptureService : Service() {
                 }
 
                 val ocrResult = runBlocking { paddle.recognize(frameBitmap) }
-                val captureWidth = frameBitmap.width.toFloat()
-                val captureHeight = frameBitmap.height.toFloat()
+                val normalizedWidth = frameBitmap.width.toFloat()
+                val normalizedHeight = frameBitmap.height.toFloat()
                 val knownTankNames = TankCatalog.names(this@ScreenCaptureService)
 
                 data class DetectedText(val x: Float, val y: Float, val text: String, val confidence: Float)
@@ -275,8 +254,8 @@ class ScreenCaptureService : Service() {
                     val pts = item.box.points
                     if (pts.isEmpty() || item.text.isBlank()) null
                     else DetectedText(
-                        x = pts.map { it.x }.average().toFloat() / captureWidth,
-                        y = pts.map { it.y }.average().toFloat() / captureHeight,
+                        x = pts.map { it.x }.average().toFloat() / normalizedWidth,
+                        y = pts.map { it.y }.average().toFloat() / normalizedHeight,
                         text = item.text.trim(),
                         confidence = item.confidence
                     )
@@ -355,7 +334,7 @@ class ScreenCaptureService : Service() {
                     lastDiagnosticAt = frameNow
                     val status = buildString {
                         append("PaddleOCR PP-OCRv6: L ${leftNames.size}/7, R ${rightNames.size}/7\\n")
-                        append("Кадр: ${captureWidth.toInt()}x${captureHeight.toInt()}; ")
+                        append("Кадр: ${normalizedWidth.toInt()}x${normalizedHeight.toInt()}; ")
                         append("детекций=${ocrResult.lineCount}; время=${ocrResult.totalTimeMs}ms\\n")
                         append("RAW: ").append(ocrResult.results.take(20).joinToString(" | ") { it.text }.take(220)).append("\\n")
                         append("Строки команд:\\n")
