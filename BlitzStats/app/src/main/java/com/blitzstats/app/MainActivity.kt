@@ -69,6 +69,12 @@ private fun BlitzStatsApp() {
     var latest by remember { mutableStateOf<BlitzProfile?>(null) }
     var startedAt by remember { mutableLongStateOf(0L) }
     var sessionActive by remember { mutableStateOf(false) }
+    var sessionName2 by remember { mutableStateOf("") }
+    var baseline2 by remember { mutableStateOf<BlitzProfile?>(null) }
+    var latest2 by remember { mutableStateOf<BlitzProfile?>(null) }
+    var startedAt2 by remember { mutableLongStateOf(0L) }
+    var sessionActive2 by remember { mutableStateOf(false) }
+    var refreshing2 by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<SessionRecord>>(emptyList()) }
     var avatarUri by remember { mutableStateOf(prefs.getString("avatar_uri", null)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -97,8 +103,14 @@ private fun BlitzStatsApp() {
             try { latest = withContext(Dispatchers.IO) { loadProfile(sessionName) } } catch (_: Exception) { }
         }
     }
-    LaunchedEffect(sessionActive) {
-        while (sessionActive) { now = System.currentTimeMillis(); delay(1_000) }
+    LaunchedEffect(sessionActive2, baseline2?.accountId) {
+        while (sessionActive2 && baseline2 != null) {
+            delay(30_000)
+            try { latest2 = withContext(Dispatchers.IO) { loadProfile(sessionName2) } } catch (_: Exception) { }
+        }
+    }
+    LaunchedEffect(sessionActive, sessionActive2) {
+        while (sessionActive || sessionActive2) { now = System.currentTimeMillis(); delay(1_000) }
     }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = red, background = bg, surface = panel) else lightColorScheme(primary = Color(0xFFD92332), background = bg, surface = panel)) {
@@ -232,6 +244,54 @@ private fun BlitzStatsApp() {
                                     StatCard("СР. XP", if (battles > 0) ((b.xp-a.xp).coerceAtLeast(0)/battles).toString() else "—", fg, panel, muted, Modifier.weight(1f))
                                 }
                                 Text("Время с начала: ${((now-startedAt)/60000)} мин. ${((now-startedAt)/1000)%60} сек.", color = muted, fontSize = 12.sp)
+                            }
+                        }
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("ВТОРОЙ ИГРОК · ПАРАЛЛЕЛЬНАЯ СЕССИЯ", color = red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    OutlinedTextField(sessionName2, { sessionName2 = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Никнейм второго игрока на EU") }, enabled = !sessionActive2)
+                                    if (!sessionActive2) {
+                                        Button(enabled = !loading, onClick = {
+                                            if (sessionName2.trim().length < 3) { error = "Введи никнейм второго игрока"; return@Button }
+                                            loading = true; error = null
+                                            scope.launch {
+                                                try {
+                                                    val p = withContext(Dispatchers.IO) { loadProfile(sessionName2.trim()) }
+                                                    baseline2 = p; latest2 = p; startedAt2 = System.currentTimeMillis(); sessionActive2 = true
+                                                } catch (e: Exception) { error = e.message ?: "Не удалось начать сессию второго игрока" }
+                                                finally { loading = false }
+                                            }
+                                        }, modifier = Modifier.fillMaxWidth()) { Text("НАЧАТЬ СЕССИЮ ВТОРОГО ИГРОКА") }
+                                    } else {
+                                        val a2 = baseline2!!; val b2 = latest2 ?: a2
+                                        val n2 = (b2.battles-a2.battles).coerceAtLeast(0)
+                                        val w2 = (b2.wins-a2.wins).coerceAtLeast(0)
+                                        val l2 = (b2.losses-a2.losses).coerceAtLeast(0)
+                                        Text("СЕССИЯ АКТИВНА · ОБНОВЛЕНИЕ 30 СЕК.", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        OutlinedButton(enabled = !refreshing2, onClick = {
+                                            refreshing2 = true
+                                            scope.launch { try { latest2 = withContext(Dispatchers.IO) { loadProfile(sessionName2) } } catch (e: Exception) { error = e.message ?: "Ошибка обновления второго игрока" } finally { refreshing2 = false } }
+                                        }, modifier = Modifier.fillMaxWidth()) { Text(if (refreshing2) "ОБНОВЛЯЮ…" else "ОБНОВИТЬ ВТОРОГО ИГРОКА") }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            StatCard("БОИ", n2.toString(), fg, panel, muted, Modifier.weight(1f))
+                                            StatCard("WR СЕССИИ", if (n2 > 0) String.format(Locale.US, "%.1f%%", w2*100.0/n2) else "—", red, panel, muted, Modifier.weight(1f))
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            StatCard("ПОБЕДЫ", w2.toString(), fg, panel, muted, Modifier.weight(1f))
+                                            StatCard("ПОРАЖЕНИЯ", l2.toString(), fg, panel, muted, Modifier.weight(1f))
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            StatCard("СР. УРОН", if (n2 > 0) ((b2.damage-a2.damage).coerceAtLeast(0)/n2).toString() else "—", fg, panel, muted, Modifier.weight(1f))
+                                            StatCard("СР. XP", if (n2 > 0) ((b2.xp-a2.xp).coerceAtLeast(0)/n2).toString() else "—", fg, panel, muted, Modifier.weight(1f))
+                                        }
+                                        Text("Время с начала: ${((now-startedAt2)/60000)} мин. ${((now-startedAt2)/1000)%60} сек.", color = muted, fontSize = 12.sp)
+                                        Button(onClick = {
+                                            history = listOf(SessionRecord(a2.nickname, n2, w2, l2, (b2.damage-a2.damage).coerceAtLeast(0), (b2.xp-a2.xp).coerceAtLeast(0), startedAt2)) + history
+                                            baseline2 = null; latest2 = null; sessionActive2 = false
+                                        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = red)) { Text("ЗАВЕРШИТЬ СЕССИЮ ВТОРОГО ИГРОКА") }
+                                    }
+                                }
                             }
                         }
                         item { Text("ИСТОРИЯ СЕССИЙ", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
