@@ -3,7 +3,16 @@ package com.blitzstats.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +70,15 @@ private fun BlitzStatsApp() {
     var startedAt by remember { mutableLongStateOf(0L) }
     var sessionActive by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<SessionRecord>>(emptyList()) }
+    var avatarUri by remember { mutableStateOf(prefs.getString("avatar_uri", null)) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var refreshing by remember { mutableStateOf(false) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+            avatarUri = uri.toString(); prefs.edit().putString("avatar_uri", avatarUri).apply()
+        }
+    }
     val scope = rememberCoroutineScope()
     val bg = if (dark) Color(0xFF090D14) else Color(0xFFF2F4F8)
     val panel = if (dark) Color(0xFF151C27) else Color.White
@@ -75,9 +93,12 @@ private fun BlitzStatsApp() {
     }
     LaunchedEffect(sessionActive, baseline?.accountId) {
         while (sessionActive && baseline != null) {
-            delay(60_000)
+            delay(30_000)
             try { latest = withContext(Dispatchers.IO) { loadProfile(sessionName) } } catch (_: Exception) { }
         }
+    }
+    LaunchedEffect(sessionActive) {
+        while (sessionActive) { now = System.currentTimeMillis(); delay(1_000) }
     }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = red, background = bg, surface = panel) else lightColorScheme(primary = Color(0xFFD92332), background = bg, surface = panel)) {
@@ -88,7 +109,13 @@ private fun BlitzStatsApp() {
                         Text("BLITZ STATS", color = fg, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
                         Text("PLAYER ANALYTICS  /  EU", color = red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
-                    TextButton(onClick = { dark = !dark }) { Text(if (dark) "СВЕТЛАЯ" else "ТЁМНАЯ", color = fg) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val avatarBitmap = remember(avatarUri) { avatarUri?.let { try { context.contentResolver.openInputStream(Uri.parse(it))?.use { stream -> BitmapFactory.decodeStream(stream)?.asImageBitmap() } } catch (_: Exception) { null } }
+                        if (avatarBitmap != null) Image(bitmap = avatarBitmap, contentDescription = "Аватар приложения", modifier = Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                        else Surface(modifier = Modifier.size(42.dp).clip(CircleShape), color = panel) { Box(contentAlignment = Alignment.Center) { Text("＋", color = fg, fontSize = 22.sp) } }
+                        TextButton(onClick = { avatarPicker.launch(arrayOf("image/*")) }) { Text("АВАТАР", color = fg) }
+                        TextButton(onClick = { dark = !dark }) { Text(if (dark) "СВЕТЛАЯ" else "ТЁМНАЯ", color = fg) }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 TabRow(selectedTabIndex = tab, containerColor = panel, contentColor = red) {
@@ -187,7 +214,11 @@ private fun BlitzStatsApp() {
                             val wins = (b.wins-a.wins).coerceAtLeast(0)
                             val losses = (b.losses-a.losses).coerceAtLeast(0)
                             item {
-                                Text("СЕССИЯ АКТИВНА · ОБНОВЛЕНИЕ ПРИМЕРНО РАЗ В МИНУТУ", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("СЕССИЯ АКТИВНА · АВТООБНОВЛЕНИЕ КАЖДЫЕ 30 СЕК.", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                OutlinedButton(enabled = !refreshing, onClick = {
+                                    refreshing = true
+                                    scope.launch { try { latest = withContext(Dispatchers.IO) { loadProfile(sessionName) } } catch (e: Exception) { error = e.message ?: "Ошибка обновления" } finally { refreshing = false } }
+                                }, modifier = Modifier.fillMaxWidth()) { Text(if (refreshing) "ОБНОВЛЯЮ…" else "ОБНОВИТЬ СЕЙЧАС") }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     StatCard("БОИ", battles.toString(), fg, panel, muted, Modifier.weight(1f))
                                     StatCard("WR СЕССИИ", if (battles > 0) String.format(Locale.US, "%.1f%%", wins*100.0/battles) else "—", red, panel, muted, Modifier.weight(1f))
@@ -200,7 +231,7 @@ private fun BlitzStatsApp() {
                                     StatCard("СР. УРОН", if (battles > 0) ((b.damage-a.damage).coerceAtLeast(0)/battles).toString() else "—", fg, panel, muted, Modifier.weight(1f))
                                     StatCard("СР. XP", if (battles > 0) ((b.xp-a.xp).coerceAtLeast(0)/battles).toString() else "—", fg, panel, muted, Modifier.weight(1f))
                                 }
-                                Text("Время с начала: ${((System.currentTimeMillis()-startedAt)/60000)} мин.", color = muted, fontSize = 12.sp)
+                                Text("Время с начала: ${((now-startedAt)/60000)} мин. ${((now-startedAt)/1000)%60} сек.", color = muted, fontSize = 12.sp)
                             }
                         }
                         item { Text("ИСТОРИЯ СЕССИЙ", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
