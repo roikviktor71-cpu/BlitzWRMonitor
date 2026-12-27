@@ -1,4 +1,3 @@
-
 name: Blitz WR Monitor APK
 
 on:
@@ -6,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - ocr-redesign-experimental
 
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
           cp patches/WargamingApi.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/WargamingApi.kt
           cp patches/OverlayService.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/OverlayService.kt
           cp patches/MainActivity.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/MainActivity.kt
-
+          cp patches/NicknameRowParser.kt project/BlitzWRMonitor/app/src/main/java/com/blitzwr/monitor/NicknameRowParser.kt
 
       - name: Package source for editing
         run: |
@@ -49,7 +49,6 @@ jobs:
         with:
           name: BlitzWRMonitor-APK
           path: project/**/build/outputs/apk/debug/*.apk
-
 
       - name: Upload source archive
         uses: actions/upload-artifact@v4
