@@ -259,7 +259,7 @@ class ScreenCaptureService : Service() {
                         text = item.text.trim(),
                         confidence = item.confidence
                     )
-                }.filter { it.y in 0.0f..0.30f }
+                }.filter { it.y in 0.25f..0.78f }
                 frameBitmap.recycle()
 
                 val leftFrame = Array(7) { mutableMapOf<String, Int>() }
@@ -292,10 +292,10 @@ class ScreenCaptureService : Service() {
                     }
                 }
 
-                // Match the roster columns in the S22+ landscape capture: keep the
-                // centre minimap, countdown, and battle HUD out of OCR grouping.
-                collectSide("L", 0.030f, 0.300f, leftFrame)
-                collectSide("R", 0.720f, 0.995f, rightFrame)
+                // Match the actual pre-battle roster rows on the S22+ landscape capture.
+                // Player names sit below the header; exclude the centre and side HUD.
+                collectSide("L", 0.105f, 0.365f, leftFrame)
+                collectSide("R", 0.720f, 0.935f, rightFrame)
 
                 fun mergeFrameVotes(source: Array<MutableMap<String, Int>>,
                                     target: Array<MutableMap<String, Int>>) {
