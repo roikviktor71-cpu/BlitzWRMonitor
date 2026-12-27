@@ -247,6 +247,13 @@ class ScreenCaptureService : Service() {
                 val ocrResult = runBlocking { paddle.recognize(frameBitmap) }
                 val normalizedWidth = frameBitmap.width.toFloat()
                 val normalizedHeight = frameBitmap.height.toFloat()
+                // Only treat a frame as the pre-battle roster when both team headers are visible.
+                // This avoids harvesting HUD text from an already-running battle.
+                val fullOcrText = ocrResult.results.joinToString(" ") { it.text }
+                    .uppercase(java.util.Locale.ROOT)
+                val rosterScreenDetected =
+                    (fullOcrText.contains("СОЮЗНИК") || fullOcrText.contains("ALLIES")) &&
+                    (fullOcrText.contains("СУПРОТИВНИК") || fullOcrText.contains("ENEMIES"))
                 val knownTankNames = TankCatalog.names(this@ScreenCaptureService)
 
                 data class DetectedText(val x: Float, val y: Float, val text: String, val confidence: Float)
@@ -281,7 +288,15 @@ class ScreenCaptureService : Service() {
                     rows.take(7).forEachIndexed { index, row ->
                         val raw = row.sortedBy { it.x }.joinToString(" ") { it.text }
                         val parsed = NicknameRowParser.parse(raw, knownTankNames)
-                        val nickname = parsed?.nickname
+                        // On the loading roster, the name column can be separated from
+                        // the tank label. Accept a clean nickname token even when no tank
+                        // catalogue entry is present in the same OCR row.
+                        val cleanRaw = Regex("\\[[^\\]]{1,20}]").replace(raw, " ")
+                            .replace(Regex("[^A-Za-z0-9_.\\- ]"), " ")
+                        val fallbackNickname = cleanRaw.split(Regex("\\s+"))
+                            .filter { it.matches(NICK_PATTERN) && it.any(Char::isLetter) }
+                            .maxByOrNull { it.length }
+                        val nickname = parsed?.nickname ?: fallbackNickname
                         if (nickname != null && nickname.matches(NICK_PATTERN)) {
                             val key = nickname.lowercase()
                             target[index][key] = (target[index][key] ?: 0) + 1
@@ -336,6 +351,7 @@ class ScreenCaptureService : Service() {
                     lastDiagnosticAt = frameNow
                     val status = buildString {
                         append("PaddleOCR PP-OCRv6: L ${leftNames.size}/7, R ${rightNames.size}/7\\n")
+                        append("Экран команд: ${if (rosterScreenDetected) "ДА" else "нет"}; ")
                         append("Кадр: ${normalizedWidth.toInt()}x${normalizedHeight.toInt()}; ")
                         append("детекций=${ocrResult.lineCount}; время=${ocrResult.totalTimeMs}ms\\n")
                         append("RAW: ").append(ocrResult.results.take(20).joinToString(" | ") { it.text }.take(220)).append("\\n")
