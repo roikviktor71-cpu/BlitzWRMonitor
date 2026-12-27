@@ -434,7 +434,7 @@ class ScreenCaptureService : Service() {
                     if (frameNow - lastDiagnosticAt >= 500L) {
                         lastDiagnosticAt = frameNow
                         val status = buildString {
-                            append("OCR $selectedLayout: L ${leftNames.size}/7, R ${rightNames.size}/7\n")
+                            append("OCR " + (if (useFullFrame) "FULL" else selectedLayout) + ": L ${leftNames.size}/7, R ${rightNames.size}/7\n")
                             append("Кадр: ${captureWidth}x${captureHeight}; loading=${layoutScores.getValue("loading")}, countdown=${layoutScores.getValue("countdown")}\n")
                             val rawLeftIndex = if (selectedLayout == "loading") 0 else 2
                             val rawRightIndex = if (selectedLayout == "loading") 1 else 3
