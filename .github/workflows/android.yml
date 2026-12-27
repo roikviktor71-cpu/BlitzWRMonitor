@@ -58,7 +58,7 @@ jobs:
           s=Path('project/BlitzWRMonitor/settings.gradle.kts')
           t=s.read_text()
           if 'include(":ppocr-sdk")' not in t:
-              t += '\\ninclude(":ppocr-sdk")\\n'
+              t += '\ninclude(":ppocr-sdk")\n'
               s.write_text(t)
           PY
           # Official PP-OCRv6 tiny ONNX models used by the Android SDK.
