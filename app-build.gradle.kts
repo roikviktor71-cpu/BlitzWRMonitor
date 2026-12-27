@@ -26,5 +26,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation(project(":ppocr-sdk"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
