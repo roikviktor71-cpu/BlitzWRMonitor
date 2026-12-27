@@ -3,14 +3,11 @@ package com.blitzstats.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +18,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -32,34 +30,37 @@ import java.util.Locale
 private const val APP_ID = "2c817d61e950c2e819e27e0c032e7fcb"
 private const val API = "https://api.wotblitz.eu/wotb/"
 
-data class BlitzProfile(
-    val nickname: String,
-    val accountId: Long,
-    val battles: Long,
-    val wins: Long,
-    val losses: Long,
-    val damage: Long,
-    val avgXp: Long,
-    val lastBattle: Long
-) {
-    val winRate: String get() = if (battles > 0) String.format(Locale.US, "%.2f%%", wins * 100.0 / battles) else "—"
-    val avgDamage: String get() = if (battles > 0) String.format(Locale.US, "%.0f", damage.toDouble() / battles) else "—"
+data class BlitzProfile(val nickname: String, val accountId: Long, val battles: Long, val wins: Long, val losses: Long, val damage: Long, val xp: Long, val lastBattle: Long) {
+    val winRate get() = if (battles > 0) String.format(Locale.US, "%.2f%%", wins * 100.0 / battles) else "—"
+    val avgDamage get() = if (battles > 0) String.format(Locale.US, "%.0f", damage.toDouble() / battles) else "—"
+    val avgXp get() = if (battles > 0) (xp / battles).toString() else "—"
+}
+data class SessionRecord(val nickname: String, val battles: Long, val wins: Long, val losses: Long, val damage: Long, val xp: Long, val startedAt: Long) {
+    val rate get() = if (battles > 0) String.format(Locale.US, "%.1f%%", wins * 100.0 / battles) else "0%"
+    val avgDamage get() = if (battles > 0) (damage / battles).toString() else "—"
+    val avgXp get() = if (battles > 0) (xp / battles).toString() else "—"
 }
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent { BlitzStatsApp() }
-    }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { BlitzStatsApp() } }
 }
 
 @Composable
 private fun BlitzStatsApp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("blitz_stats", android.content.Context.MODE_PRIVATE) }
     var dark by remember { mutableStateOf(true) }
+    var tab by remember { mutableStateOf(0) }
     var nickname by remember { mutableStateOf("") }
-    var profile by remember { mutableStateOf<BlitzProfile?>(null) }
+    var players by remember { mutableStateOf<List<BlitzProfile>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var sessionName by remember { mutableStateOf("") }
+    var baseline by remember { mutableStateOf<BlitzProfile?>(null) }
+    var latest by remember { mutableStateOf<BlitzProfile?>(null) }
+    var startedAt by remember { mutableLongStateOf(0L) }
+    var sessionActive by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf<List<SessionRecord>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val bg = if (dark) Color(0xFF090D14) else Color(0xFFF2F4F8)
     val panel = if (dark) Color(0xFF151C27) else Color.White
@@ -67,81 +68,156 @@ private fun BlitzStatsApp() {
     val muted = if (dark) Color(0xFF9AA7B8) else Color(0xFF64748B)
     val red = Color(0xFFFF343F)
 
+    LaunchedEffect(Unit) {
+        players = prefs.getString("players", "").orEmpty().split("|").filter { it.isNotBlank() }.mapNotNull {
+            try { withContext(Dispatchers.IO) { loadProfile(it) } } catch (_: Exception) { null }
+        }
+    }
+    LaunchedEffect(sessionActive, baseline?.accountId) {
+        while (sessionActive && baseline != null) {
+            delay(60_000)
+            try { latest = withContext(Dispatchers.IO) { loadProfile(sessionName) } } catch (_: Exception) { }
+        }
+    }
+
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = red, background = bg, surface = panel) else lightColorScheme(primary = Color(0xFFD92332), background = bg, surface = panel)) {
-        Surface(modifier = Modifier.fillMaxSize(), color = bg) {
-            LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Column {
-                            Text("BLITZ", color = fg, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                            Text("STATS  /  PLAYER ANALYTICS", color = red, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                        }
-                        IconButton(onClick = { dark = !dark }) {
-                            Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, contentDescription = "Переключить тему", tint = fg)
-                        }
+        Surface(Modifier.fillMaxSize(), color = bg) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("BLITZ STATS", color = fg, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                        Text("PLAYER ANALYTICS  /  EU", color = red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
+                    TextButton(onClick = { dark = !dark }) { Text(if (dark) "СВЕТЛАЯ" else "ТЁМНАЯ", color = fg) }
                 }
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(20.dp)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("НАЙТИ ИГРОКА", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                            OutlinedTextField(
-                                value = nickname, onValueChange = { nickname = it; error = null },
-                                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                                label = { Text("Игровой никнейм") },
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = fg, unfocusedTextColor = fg)
-                            )
-                            Button(onClick = {
-                                if (nickname.trim().length < 3) { error = "Введите никнейм (минимум 3 символа)"; return@Button }
-                                loading = true; error = null; profile = null
-                                scope.launch {
-                                    try { profile = withContext(Dispatchers.IO) { loadProfile(nickname.trim()) } }
-                                    catch (e: Exception) { error = e.message ?: "Не удалось загрузить профиль" }
-                                    finally { loading = false }
+                Spacer(Modifier.height(12.dp))
+                TabRow(selectedTabIndex = tab, containerColor = panel, contentColor = red) {
+                    Tab(tab == 0, { tab = 0 }, text = { Text("ИГРОКИ") })
+                    Tab(tab == 1, { tab = 1 }, text = { Text("СЕССИЯ") })
+                }
+                Spacer(Modifier.height(12.dp))
+                if (tab == 0) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("ДОБАВИТЬ ИГРОКА", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    OutlinedTextField(nickname, { nickname = it; error = null }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Игровой никнейм") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None))
+                                    Button(enabled = !loading, onClick = {
+                                        val name = nickname.trim()
+                                        if (name.length < 3) { error = "Введите никнейм (минимум 3 символа)"; return@Button }
+                                        loading = true; error = null
+                                        scope.launch {
+                                            try {
+                                                val p = withContext(Dispatchers.IO) { loadProfile(name) }
+                                                players = (players.filterNot { it.accountId == p.accountId } + p)
+                                                prefs.edit().putString("players", players.joinToString("|") { it.nickname }).apply()
+                                                nickname = ""
+                                            } catch (e: Exception) { error = e.message ?: "Ошибка загрузки" }
+                                            finally { loading = false }
+                                        }
+                                    }, Modifier.fillMaxWidth()) { Text(if (loading) "ЗАГРУЗКА…" else "ДОБАВИТЬ В СПИСОК") }
+                                    error?.let { Text(it, color = red, fontSize = 12.sp) }
                                 }
-                            }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
-                                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                                else Text("НАЙТИ ПРОФИЛЬ", fontWeight = FontWeight.Bold)
                             }
-                            error?.let { Text(it, color = Color(0xFFFF6872), fontSize = 13.sp) }
                         }
-                    }
-                }
-                item {
-                    Text("СТАТИСТИКА ИГРОКА", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    if (profile == null) {
-                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
-                            Text("Найди игрока, чтобы увидеть его показатели.", color = muted, modifier = Modifier.padding(18.dp))
-                        }
-                    } else {
-                        val p = profile!!
-                        Text(p.nickname, color = fg, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                        Text("EU SERVER  •  ID ${p.accountId}", color = muted, fontSize = 11.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatCard("ПОБЕДЫ", p.winRate, red, panel, muted, Modifier.weight(1f))
-                            StatCard("БОИ", p.battles.toString(), fg, panel, muted, Modifier.weight(1f))
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatCard("ПОБЕДЫ", p.wins.toString(), fg, panel, muted, Modifier.weight(1f))
-                            StatCard("ПОРАЖЕНИЯ", p.losses.toString(), fg, panel, muted, Modifier.weight(1f))
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatCard("СРЕДНИЙ УРОН", p.avgDamage, fg, panel, muted, Modifier.weight(1f))
-                            StatCard("СРЕДНИЙ XP", p.avgXp.toString(), fg, panel, muted, Modifier.weight(1f))
-                        }
-                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("АКТИВНОСТЬ", color = red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Spacer(Modifier.height(8.dp))
-                                Text("Сегодня · Вчера · Позавчера", color = fg, fontWeight = FontWeight.SemiBold)
-                                Text("Счётчик по дням появится после включения локальной истории наблюдений. API аккаунта не предоставляет полную историю боёв по датам.", color = muted, fontSize = 12.sp)
+                        item { Text("СОХРАНЁННЫЕ ИГРОКИ · ${players.size}", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        if (players.isEmpty()) item { Text("Добавь никнеймы — статистика всех игроков появится здесь.", color = muted) }
+                        items(players, key = { it.accountId }) { p ->
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(p.nickname, color = fg, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                            Text("EU · ID ${p.accountId}", color = muted, fontSize = 10.sp)
+                                        }
+                                        TextButton(onClick = {
+                                            players = players.filterNot { it.accountId == p.accountId }
+                                            prefs.edit().putString("players", players.joinToString("|") { it.nickname }).apply()
+                                        }) { Text("УДАЛИТЬ", color = red) }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        StatCard("БОИ", p.battles.toString(), fg, panel, muted, Modifier.weight(1f))
+                                        StatCard("ПОБЕДЫ", p.winRate, red, panel, muted, Modifier.weight(1f))
+                                        StatCard("СР. УРОН", p.avgDamage, fg, panel, muted, Modifier.weight(1f))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        StatCard("ПОБЕД", p.wins.toString(), fg, panel, muted, Modifier.weight(1f))
+                                        StatCard("ПОРАЖЕНИЙ", p.losses.toString(), fg, panel, muted, Modifier.weight(1f))
+                                        StatCard("СР. XP", p.avgXp, fg, panel, muted, Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                item {
-                    Text("BLITZ STATS  •  VERSION 0.1.0", color = muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("ЛИЧНАЯ СЕССИЯ", color = red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    OutlinedTextField(sessionName, { sessionName = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Твой никнейм на EU") }, enabled = !sessionActive)
+                                    if (!sessionActive) {
+                                        Button(enabled = !loading, onClick = {
+                                            if (sessionName.trim().length < 3) { error = "Введи свой никнейм"; return@Button }
+                                            loading = true; error = null
+                                            scope.launch {
+                                                try {
+                                                    val p = withContext(Dispatchers.IO) { loadProfile(sessionName.trim()) }
+                                                    baseline = p; latest = p; startedAt = System.currentTimeMillis(); sessionActive = true
+                                                } catch (e: Exception) { error = e.message ?: "Не удалось начать сессию" }
+                                                finally { loading = false }
+                                            }
+                                        }, Modifier.fillMaxWidth()) { Text("НАЧАТЬ СЕССИЮ") }
+                                    } else {
+                                        Button(onClick = {
+                                            val a = baseline!!; val b = latest ?: a
+                                            val record = SessionRecord(a.nickname, (b.battles-a.battles).coerceAtLeast(0), (b.wins-a.wins).coerceAtLeast(0), (b.losses-a.losses).coerceAtLeast(0), (b.damage-a.damage).coerceAtLeast(0), (b.xp-a.xp).coerceAtLeast(0), startedAt)
+                                            history = listOf(record) + history
+                                            baseline = null; latest = null; sessionActive = false
+                                        }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = red)) { Text("ЗАВЕРШИТЬ СЕССИЮ") }
+                                    }
+                                    error?.let { Text(it, color = red, fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                        if (sessionActive && baseline != null) {
+                            val a = baseline!!; val b = latest ?: a
+                            val battles = (b.battles-a.battles).coerceAtLeast(0)
+                            val wins = (b.wins-a.wins).coerceAtLeast(0)
+                            val losses = (b.losses-a.losses).coerceAtLeast(0)
+                            item {
+                                Text("СЕССИЯ АКТИВНА · ОБНОВЛЕНИЕ ПРИМЕРНО РАЗ В МИНУТУ", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StatCard("БОИ", battles.toString(), fg, panel, muted, Modifier.weight(1f))
+                                    StatCard("WR СЕССИИ", if (battles > 0) String.format(Locale.US, "%.1f%%", wins*100.0/battles) else "—", red, panel, muted, Modifier.weight(1f))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StatCard("ПОБЕДЫ", wins.toString(), fg, panel, muted, Modifier.weight(1f))
+                                    StatCard("ПОРАЖЕНИЯ", losses.toString(), fg, panel, muted, Modifier.weight(1f))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StatCard("СР. УРОН", if (battles > 0) ((b.damage-a.damage).coerceAtLeast(0)/battles).toString() else "—", fg, panel, muted, Modifier.weight(1f))
+                                    StatCard("СР. XP", if (battles > 0) ((b.xp-a.xp).coerceAtLeast(0)/battles).toString() else "—", fg, panel, muted, Modifier.weight(1f))
+                                }
+                                Text("Время с начала: ${((System.currentTimeMillis()-startedAt)/60000)} мин.", color = muted, fontSize = 12.sp)
+                            }
+                        }
+                        item { Text("ИСТОРИЯ СЕССИЙ", color = muted, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        if (history.isEmpty()) item { Text("Завершённые сессии будут отображаться здесь.", color = muted) }
+                        items(history) { h ->
+                            Card(colors = CardDefaults.cardColors(containerColor = panel)) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(h.nickname, color = fg, fontWeight = FontWeight.Bold)
+                                    Text("${h.battles} боёв · ${h.wins} побед · ${h.losses} поражений · WR ${h.rate}", color = muted, fontSize = 12.sp)
+                                    Text("Средний урон ${h.avgDamage} · средний XP ${h.avgXp}", color = muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        item {
+                            Text("Важно: счётчики берутся из общей статистики Wargaming и сравниваются с показателями на старте. Детали каждого отдельного боя API не отдаёт. Пока приложение открыто, данные обновляются примерно раз в минуту; при закрытом приложении отслеживание не гарантируется.", color = muted, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
         }
@@ -150,11 +226,11 @@ private fun BlitzStatsApp() {
 
 @Composable
 private fun StatCard(label: String, value: String, valueColor: Color, panel: Color, muted: Color, modifier: Modifier = Modifier) {
-    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(14.dp)) {
-            Text(label, color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(value, color = valueColor, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(14.dp)) {
+        Column(Modifier.padding(10.dp)) {
+            Text(label, color = muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(5.dp))
+            Text(value, color = valueColor, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
 }
@@ -170,24 +246,11 @@ private fun loadProfile(nickname: String): BlitzProfile {
     check(info.optString("status") == "ok") { apiMessage(info) }
     val player = info.optJSONObject("data")?.optJSONObject(id.toString()) ?: error("Профиль не найден.")
     val stats = player.optJSONObject("statistics")?.optJSONObject("all") ?: JSONObject()
-    return BlitzProfile(
-        player.optString("nickname", nickname), id,
-        stats.optLong("battles"), stats.optLong("wins"), stats.optLong("losses"),
-        stats.optLong("damage_dealt"), if (stats.optLong("battles") > 0) stats.optLong("xp") / stats.optLong("battles") else 0,
-        player.optLong("last_battle_time")
-    )
+    return BlitzProfile(player.optString("nickname", nickname), id, stats.optLong("battles"), stats.optLong("wins"), stats.optLong("losses"), stats.optLong("damage_dealt"), stats.optLong("xp"), player.optLong("last_battle_time"))
 }
-
 private fun getJson(url: String): JSONObject {
-    val connection = URL(url).openConnection() as HttpURLConnection
-    connection.connectTimeout = 8000
-    connection.readTimeout = 8000
-    connection.setRequestProperty("Accept", "application/json")
-    return try {
-        val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-        JSONObject(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-    } finally { connection.disconnect() }
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.connectTimeout = 10000; c.readTimeout = 10000; c.setRequestProperty("Accept", "application/json")
+    return try { val s = if (c.responseCode in 200..299) c.inputStream else c.errorStream; JSONObject(s.bufferedReader(Charsets.UTF_8).use { it.readText() }) } finally { c.disconnect() }
 }
-
-private fun apiMessage(json: JSONObject): String =
-    json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() } ?: "Ошибка API Wargaming"
+private fun apiMessage(j: JSONObject): String = j.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() } ?: "Ошибка API Wargaming"
