@@ -7,6 +7,9 @@ on:
       - main
       - ocr-redesign-experimental
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -99,3 +102,12 @@ jobs:
         with:
           name: BlitzWRMonitor-source
           path: BlitzWRMonitor-source.zip
+
+      - name: Publish APK GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: blitzwrmonitor-build-119
+          name: BlitzWRMonitor APK build 119
+          body: Automated Android APK build 119.
+          files: project/BlitzWRMonitor/app/build/outputs/apk/debug/*.apk
+          fail_on_unmatched_files: true
