@@ -339,10 +339,52 @@ class ScreenCaptureService : Service() {
                         if (index < crops.size) addCropVotes(result, crops[index])
                     }
                     val fullFrameText = results.last().text
+
+                    // Extract nicknames from the full frame using ML Kit word boxes.
+                    // This avoids fixed crop row assumptions and excludes adjacent tank labels.
+                    val fullLeft = Array(7) { mutableMapOf<String, Int>() }
+                    val fullRight = Array(7) { mutableMapOf<String, Int>() }
+                    val fullDiagnostics = mutableListOf<String>()
+                    fun addFullSide(side: String, minX: Float, maxX: Float, target: Array<MutableMap<String, Int>>) {
+                        val candidates = results.last().textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                            val lineBox = line.boundingBox ?: return@mapNotNull null
+                            val cy = lineBox.centerY().toFloat() / captureHeight.toFloat()
+                            if (cy < 0f || cy > 0.30f) return@mapNotNull null
+                            val words = line.elements.filter { element ->
+                                val b = element.boundingBox ?: return@filter false
+                                val x = b.centerX().toFloat() / captureWidth.toFloat()
+                                x >= minX && x <= maxX
+                            }
+                            if (words.isEmpty()) return@mapNotNull null
+                            val text = words.joinToString("") { it.text }.replace(Regex("\\s+"), "")
+                            val cleaned = Regex("\\[[A-Za-z0-9_-]{1,12}\\]").replace(text, "")
+                                .trim('[', ']', '(', ')', '.', ':', ';', ',', '|')
+                            if (cleaned.length !in 3..24 ||
+                                !cleaned.matches(Regex("^[A-Za-z0-9_.-]{3,24}$")) ||
+                                cleaned.none { it.isLetter() } || cleaned.uppercase() in IGNORED)
+                                return@mapNotNull null
+                            Triple(cy, cleaned, line.text)
+                        }.sortedBy { it.first }
+                        val rowCenters = mutableListOf<Float>()
+                        for (item in candidates) {
+                            if (rowCenters.none { kotlin.math.abs(it - item.first) < 0.018f }) rowCenters.add(item.first)
+                        }
+                        rowCenters.sort()
+                        for (item in candidates) {
+                            val row = rowCenters.indices.minByOrNull { kotlin.math.abs(rowCenters[it] - item.first) } ?: continue
+                            val index = row.coerceIn(0, 6)
+                            val name = item.second.lowercase()
+                            target[index][name] = (target[index][name] ?: 0) + 1
+                            fullDiagnostics.add("FULL-" + side + (index + 1) + ": " + item.third.take(34) + " => " + item.second)
+                        }
+                    }
+                    addFullSide("L", 0.070f, 0.172f, fullLeft)
+                    addFullSide("R", 0.875f, 0.975f, fullRight)
+                    val useFullFrame = fullLeft.count { it.isNotEmpty() } >= 4 && fullRight.count { it.isNotEmpty() } >= 4
                     val selectedLayout = if (layoutScores.getValue("countdown") > layoutScores.getValue("loading"))
                         "countdown" else "loading"
-                    val leftFrame = frameVotes.getValue(selectedLayout + "L")
-                    val rightFrame = frameVotes.getValue(selectedLayout + "R")
+                    val leftFrame = if (useFullFrame) fullLeft else frameVotes.getValue(selectedLayout + "L")
+                    val rightFrame = if (useFullFrame) fullRight else frameVotes.getValue(selectedLayout + "R")
 
                     // A fresh 8+ row roster after a completed battle means a new match.
                     // Keep the projection alive between battles instead of permanently
